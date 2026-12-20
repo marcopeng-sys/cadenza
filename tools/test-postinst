@@ -1,0 +1,8 @@
+#!/bin/sh
+# Remote-only TEST build postinst.
+# It only registers the test app icon. It never touches tempod, the IPC
+# socket, the original Tempo.app, the music files or any original config.
+if [ -x /usr/bin/uicache ]; then
+    su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1
+fi
+exit 0

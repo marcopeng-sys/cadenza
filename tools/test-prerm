@@ -1,0 +1,5 @@
+#!/bin/sh
+# Remote-only TEST build prerm.
+# No killall, no launchctl unload, no socket removal: the shared daemon and
+# the original Cadenza keep running untouched.
+exit 0
