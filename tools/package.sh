@@ -102,7 +102,7 @@ if [ "$PREVIEW" = 1 ]; then
            -e 's#<string>Cadenza</string>#<string>Cadenza Preview</string>#' \
            -e 's#<string>Tempo</string>#<string>TempoMarco</string>#' "$APPDIR/Info.plist"
     sed -i -e 's/^Package: .*/Package: com.marcopeng.cadenza-preview/' \
-           -e 's/^Version: .*/Version: 1.7.2~marco.preview.1.2/' \
+           -e 's/^Version: .*/Version: 1.7.2~marco.preview.1.3/' \
            -e 's/^Name: .*/Name: Cadenza Preview/' \
            -e 's#^Maintainer: .*#Maintainer: marcopeng-sys#' \
            -e 's#^Homepage: .*#Homepage: https://github.com/marcopeng-sys/cadenza#' \

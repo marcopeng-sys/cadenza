@@ -2323,15 +2323,18 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     topBar = bar;
 #if TP_IS_TEST_BUILD
     if ([album.tracks count] == 1) {
-        bar.backButton.frame = CGRectMake(0, 0, MAX(0, w - 157), 44);
+        bar.backButton.frame = CGRectMake(0, 0, MAX(0, w - 112), 44);
         TPTrack *track = [album.tracks objectAtIndex:0];
-        UIButton *favorite = TPFavoritesButton(CGRectMake(w - 152, 0, 86, 44),
-            TPFavoriteContainsPath(track.path) ? @"Favorited" : @"Favorite", self, @selector(toggleAlbumSongFavorite:));
-        favorite.titleLabel.font = [TPTheme boldFont:14];
+        UIButton *favorite = TPFavoritesButton(CGRectMake(w - 110, 0, 52, 44), nil, self, @selector(toggleAlbumSongFavorite:));
+        [favorite setImage:[TPTheme favoriteIconWithColor:[TPTheme accent] filled:NO] forState:UIControlStateNormal];
+        [favorite setImage:[TPTheme favoriteIconWithColor:[TPTheme accent] filled:YES] forState:UIControlStateSelected];
+        favorite.selected = TPFavoriteContainsPath(track.path);
+        favorite.accessibilityLabel = favorite.selected ? @"Remove from Favorites" : @"Add to Favorites";
         favorite.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-        favorite.accessibilityLabel = @"Toggle song favorite";
         [bar addSubview:favorite];
-        UIButton *trash = TPFavoritesButton(CGRectMake(w - 66, 0, 64, 44), @"Trash", self, @selector(openAlbumTrash));
+        UIButton *trash = TPFavoritesButton(CGRectMake(w - 56, 0, 52, 44), nil, self, @selector(openAlbumTrash));
+        [trash setImage:[TPTheme trashIconWithColor:[TPTheme accent]] forState:UIControlStateNormal];
+        trash.accessibilityLabel = @"Move song to Trash";
         trash.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         [bar addSubview:trash];
     } else {
@@ -2459,7 +2462,8 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     NSString *path = [[album.tracks objectAtIndex:0] path];
     if (![path length]) return;
     TPFavoriteTogglePath(path);
-    [sender setTitle:(TPFavoriteContainsPath(path) ? @"Favorited" : @"Favorite") forState:UIControlStateNormal];
+    sender.selected = TPFavoriteContainsPath(path);
+    sender.accessibilityLabel = sender.selected ? @"Remove from Favorites" : @"Add to Favorites";
 }
 - (void)openAlbumTrash {
     TPTrashSelectionController *vc = [[TPTrashSelectionController alloc] initWithTracks:album.tracks forAlbum:YES];

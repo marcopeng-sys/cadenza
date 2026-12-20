@@ -47,6 +47,57 @@ static void TPComps(TPColorID id, CGFloat out[4]) {
 
 @implementation TPTheme
 
++ (UIImage *)trashIconWithColor:(UIColor *)color {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, 1.75);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextMoveToPoint(ctx, 3.5, 6.5);
+        CGContextAddLineToPoint(ctx, 20.5, 6.5);
+        CGContextMoveToPoint(ctx, 9, 6.5);
+        CGContextAddLineToPoint(ctx, 9, 3.5);
+        CGContextAddLineToPoint(ctx, 15, 3.5);
+        CGContextAddLineToPoint(ctx, 15, 6.5);
+        CGContextMoveToPoint(ctx, 5.5, 6.5);
+        CGContextAddLineToPoint(ctx, 6.7, 20.5);
+        CGContextAddLineToPoint(ctx, 17.3, 20.5);
+        CGContextAddLineToPoint(ctx, 18.5, 6.5);
+        CGContextMoveToPoint(ctx, 10, 10);
+        CGContextAddLineToPoint(ctx, 10, 17);
+        CGContextMoveToPoint(ctx, 14, 10);
+        CGContextAddLineToPoint(ctx, 14, 17);
+        CGContextStrokePath(ctx);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
++ (UIImage *)favoriteIconWithColor:(UIColor *)color filled:(BOOL)filled {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetFillColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, 1.65);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextMoveToPoint(ctx, 11, 19);
+        CGContextAddCurveToPoint(ctx, 9, 17, 1.5, 12.5, 1.5, 7.8);
+        CGContextAddCurveToPoint(ctx, 1.5, 2.5, 8.2, 1, 11, 6.2);
+        CGContextAddCurveToPoint(ctx, 13.8, 1, 20.5, 2.5, 20.5, 7.8);
+        CGContextAddCurveToPoint(ctx, 20.5, 12.5, 13, 17, 11, 19);
+        CGContextClosePath(ctx);
+        if (filled) CGContextFillPath(ctx);
+        else CGContextStrokePath(ctx);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 + (void)initialize {
     if (self != [TPTheme class]) return;
     sIconCache = [[NSMutableDictionary alloc] init];

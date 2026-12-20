@@ -113,6 +113,8 @@ extern NSString *const TPThemeDidChangeNotification;
 + (UIFont *)lightFont:(CGFloat)size;
 
 + (UIImage *)icon:(TPIcon)icon size:(CGFloat)size color:(UIColor *)color;
++ (UIImage *)trashIconWithColor:(UIColor *)color;
++ (UIImage *)favoriteIconWithColor:(UIColor *)color filled:(BOOL)filled;
 + (UIImage *)placeholderArtOfSize:(CGFloat)size;      // dark tile with a note
 // Blank artist portrait: a circle with a person silhouette. badge = small "+" marker (tap to add a picture).
 // Pre-rendered at `size` points (transparent outside the circle). Safe on a worker thread.

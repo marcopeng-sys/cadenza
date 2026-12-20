@@ -112,58 +112,6 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     return [ud boolForKey:@"TPShowVolumeSlider"];
 }
 
-#if TP_IS_TEST_BUILD
-static UIImage *TPNowPlayingTrashIcon(UIColor *color) {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (ctx) {
-        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
-        CGContextSetLineWidth(ctx, 1.75);
-        CGContextSetLineCap(ctx, kCGLineCapRound);
-        CGContextSetLineJoin(ctx, kCGLineJoinRound);
-        CGContextMoveToPoint(ctx, 3.5, 6.5);
-        CGContextAddLineToPoint(ctx, 20.5, 6.5);
-        CGContextMoveToPoint(ctx, 9, 6.5);
-        CGContextAddLineToPoint(ctx, 9, 3.5);
-        CGContextAddLineToPoint(ctx, 15, 3.5);
-        CGContextAddLineToPoint(ctx, 15, 6.5);
-        CGContextMoveToPoint(ctx, 5.5, 6.5);
-        CGContextAddLineToPoint(ctx, 6.7, 20.5);
-        CGContextAddLineToPoint(ctx, 17.3, 20.5);
-        CGContextAddLineToPoint(ctx, 18.5, 6.5);
-        CGContextMoveToPoint(ctx, 10, 10);
-        CGContextAddLineToPoint(ctx, 10, 17);
-        CGContextMoveToPoint(ctx, 14, 10);
-        CGContextAddLineToPoint(ctx, 14, 17);
-        CGContextStrokePath(ctx);
-    }
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
-static UIImage *TPFavoriteHeart(UIColor *color, BOOL filled) {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (ctx) {
-        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
-        CGContextSetFillColorWithColor(ctx, color.CGColor);
-        CGContextSetLineWidth(ctx, 1.65);
-        CGContextSetLineJoin(ctx, kCGLineJoinRound);
-        CGContextMoveToPoint(ctx, 11, 19);
-        CGContextAddCurveToPoint(ctx, 9, 17, 1.5, 12.5, 1.5, 7.8);
-        CGContextAddCurveToPoint(ctx, 1.5, 2.5, 8.2, 1, 11, 6.2);
-        CGContextAddCurveToPoint(ctx, 13.8, 1, 20.5, 2.5, 20.5, 7.8);
-        CGContextAddCurveToPoint(ctx, 20.5, 12.5, 13, 17, 11, 19);
-        CGContextClosePath(ctx);
-        if (filled) CGContextFillPath(ctx);
-        else CGContextStrokePath(ctx);
-    }
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-#endif
 
 - (void)loadView {
     CGSize sz = sheetSize;
@@ -215,13 +163,13 @@ static UIImage *TPFavoriteHeart(UIColor *color, BOOL filled) {
 #if TP_IS_TEST_BUILD
     favoriteButton = TPIconButton(CGRectMake(W - 110, 0, 44, 42), @selector(toggleFavorite), self);
     favoriteButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [favoriteButton setImage:TPFavoriteHeart([TPTheme ink75], NO) forState:UIControlStateNormal];
-    [favoriteButton setImage:TPFavoriteHeart([TPTheme accent], YES) forState:UIControlStateSelected];
+    [favoriteButton setImage:[TPTheme favoriteIconWithColor:[TPTheme ink75] filled:NO] forState:UIControlStateNormal];
+    [favoriteButton setImage:[TPTheme favoriteIconWithColor:[TPTheme accent] filled:YES] forState:UIControlStateSelected];
     [v addSubview:favoriteButton];
     CGFloat trashWidth = MIN(54.0, MAX(0.0, CGRectGetMinX(closeButton.frame) - 64.0));
     trashCurrentButton = TPIconButton(CGRectMake(64, 3, trashWidth, 39), @selector(confirmTrashCurrent), self);
-    TPSetDimButtonImage(trashCurrentButton, TPNowPlayingTrashIcon([TPTheme accent]));
-    [trashCurrentButton setImage:TPNowPlayingTrashIcon([TPTheme ink50]) forState:UIControlStateDisabled];
+    TPSetDimButtonImage(trashCurrentButton, [TPTheme trashIconWithColor:[TPTheme accent]]);
+    [trashCurrentButton setImage:[TPTheme trashIconWithColor:[TPTheme ink50]] forState:UIControlStateDisabled];
     trashCurrentButton.accessibilityLabel = @"Move current song to Trash";
     [v addSubview:trashCurrentButton];
 #endif
