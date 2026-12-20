@@ -1,6 +1,11 @@
 #import "TPPlayer.h"
 #import "TPLibrary.h"
 #import "TPIPC.h"
+#import "TPBuildConfig.h"
+#if TP_IS_TEST_BUILD
+#import "TPHistory.h"
+#endif
+#import <math.h>
 
 NSString *const TPPlayerTrackChangedNotification = @"TPPlayerTrackChanged";
 NSString *const TPPlayerStateChangedNotification = @"TPPlayerStateChanged";
@@ -12,10 +17,15 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
 - (NSDictionary *)run:(NSDictionary *)cmd;
 - (void)applyState:(NSDictionary *)s;
 - (void)pollTick;
+- (void)playTracks:(NSArray *)tracks startIndex:(int)index resumeSelectedTrack:(BOOL)resume;
+#if TP_IS_TEST_BUILD
+- (BOOL)adoptTestServiceState:(NSDictionary *)s;
+#endif
 @end
 
 @implementation TPPlayer
 @synthesize usingBackgroundService = remote;
+@synthesize serviceUnavailable;
 
 + (TPPlayer *)shared {
     static TPPlayer *p = nil;
@@ -49,20 +59,35 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
             }
         }
         if (probe) {
+#if TP_IS_TEST_BUILD
+            serviceUnavailable = ![self adoptTestServiceState:[probe objectForKey:@"state"]];
+#else
             remote = YES;
             NSDictionary *s = [probe objectForKey:@"state"];
             [self applyState:s];
             if ([[s objectForKey:@"qcount"] intValue] > 0) [self syncMirrorFromService];   // adopt what is playing
+#endif
             poll = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(pollTick) userInfo:nil repeats:YES];
         } else {
+#if TP_IS_TEST_BUILD
+            // Remote-only test build: NEVER create a local decoder and NEVER
+            // send pause. The daemon is the sole authority; if IPC is down we
+            // stay in a clearly-available=NO state and poll lightly for recovery.
+            remote = NO;
+            serviceUnavailable = YES;
+            poll = [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(pollTick) userInfo:nil repeats:YES];
+#else
             local = [[TPPlayerCore alloc] init];
             local.delegate = self;
             // the user switched the service off: make sure it is not still playing in the background
             TPIPCRequest([NSDictionary dictionaryWithObject:@"pause" forKey:@"cmd"], 0.3);
+#endif
         }
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryUpdated)
                                                      name:TPLibraryDidUpdateNotification object:nil];
-        [self applyEqualizer];
+#if !TP_IS_TEST_BUILD
+        [self applyEqualizer];   // test build must not push EQ to the shared daemon
+#endif
     }
     return self;
 }
@@ -76,6 +101,9 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
 }
 
 - (void)applyEqualizerOn:(BOOL)on bands:(int)bands gains:(NSArray *)g {
+#if TP_IS_TEST_BUILD
+    return;   // never push EQ to the shared daemon
+#endif
     bands = (bands == 10) ? 10 : 5;
     NSMutableArray *gains = [NSMutableArray arrayWithCapacity:(NSUInteger)bands];
     for (int i = 0; i < bands; i++)
@@ -154,17 +182,29 @@ static TPTrack *TPTrackForPath(NSString *path) {
         r = TPIPCRequest(cmd, 2.0);
         if (!r) {
             failures++;
+#if TP_IS_TEST_BUILD
+            serviceUnavailable = YES;    // never fall back to a local decoder
+#else
             if (failures >= 2) [self fallBackToLocal];
+#endif
             return nil;
         }
         failures = 0;
+#if TP_IS_TEST_BUILD
+        if (![self adoptTestServiceState:[r objectForKey:@"state"]]) serviceUnavailable = YES;
+#else
+        serviceUnavailable = NO;
         [self applyState:[r objectForKey:@"state"]];
+#endif
     }
     return r;
 }
 
 // The service stopped answering: carry on in-process from where we were.
 - (void)fallBackToLocal {
+#if TP_IS_TEST_BUILD
+    return;   // remote-only: a local decoder must never be created
+#endif
     if (local) return;
     double t = [self currentTime];
     int qi = [self currentQueueIndex];
@@ -196,7 +236,60 @@ static TPTrack *TPTrackForPath(NSString *path) {
     [self applyState:[local state]];
 }
 
+#if TP_IS_TEST_BUILD
+static BOOL TPTestStateShape(NSDictionary *s) {
+    if (![s isKindOfClass:[NSDictionary class]]) return NO;
+    for (NSString *key in [NSArray arrayWithObjects:@"qcount", @"qindex", @"queueRev", @"trackRev",
+                           @"stateRev", @"playing", @"time", @"shuffle", @"repeat", nil]) {
+        if (![[s objectForKey:key] isKindOfClass:[NSNumber class]]) return NO;
+    }
+    int count = [[s objectForKey:@"qcount"] intValue], index = [[s objectForKey:@"qindex"] intValue];
+    if (count < 0 || index < -1 || index >= count) return NO;
+    if (index < 0) return ![[s objectForKey:@"playing"] boolValue];
+    id path = [s objectForKey:@"path"];
+    return [path isKindOfClass:[NSString class]] && [path length] > 0;
+}
+
+- (BOOL)adoptTestServiceState:(NSDictionary *)s {
+    if (!TPTestStateShape(s)) return NO;
+    int index = [[s objectForKey:@"qindex"] intValue];
+    BOOL refresh = !remote || serviceUnavailable ||
+        [[s objectForKey:@"queueRev"] intValue] != lastQueueRev ||
+        [[s objectForKey:@"qcount"] intValue] != (int)[queue count] ||
+        (index >= 0 && ![((TPTrack *)[queue objectAtIndex:index]).path isEqualToString:[s objectForKey:@"path"]]);
+    if (refresh) {
+        // The existing "queue" reply contains paths AND state from one daemon dispatch.
+        // Do not pair its paths with an earlier ping/state/command reply.
+        NSDictionary *reply = TPIPCRequest([NSDictionary dictionaryWithObject:@"queue" forKey:@"cmd"], 1.5);
+        NSArray *paths = [reply objectForKey:@"paths"];
+        s = [reply objectForKey:@"state"];
+        if (![[reply objectForKey:@"ok"] boolValue] || !TPTestStateShape(s) ||
+            ![paths isKindOfClass:[NSArray class]] ||
+            [paths count] != (NSUInteger)[[s objectForKey:@"qcount"] intValue]) return NO;
+        for (id path in paths) if (![path isKindOfClass:[NSString class]] || ![path length]) return NO;
+        index = [[s objectForKey:@"qindex"] intValue];
+        if (index >= 0 && ![[paths objectAtIndex:index] isEqualToString:[s objectForKey:@"path"]]) return NO;
+        [queue removeAllObjects];
+        for (NSString *path in paths) [queue addObject:TPTrackForPath(path)];
+    }
+    BOOL notifyQueue = refresh && [[s objectForKey:@"queueRev"] intValue] == lastQueueRev;
+    remote = YES;
+    serviceUnavailable = NO;
+    [self applyState:s];
+    if (notifyQueue) [[NSNotificationCenter defaultCenter] postNotificationName:TPPlayerQueueChangedNotification object:self];
+    return YES;
+}
+#endif
+
 - (void)pollTick {
+#if TP_IS_TEST_BUILD
+    NSDictionary *r = TPIPCRequest([NSDictionary dictionaryWithObject:@"state" forKey:@"cmd"], 1.5);
+    if (![self adoptTestServiceState:[r objectForKey:@"state"]]) {
+        serviceUnavailable = YES;   // keep prior display; never persist it as a fresh checkpoint
+        return;
+    }
+    failures = 0;
+#else
     if (!remote) return;
     NSDictionary *r = TPIPCRequest([NSDictionary dictionaryWithObject:@"state" forKey:@"cmd"], 1.5);
     if (!r) {
@@ -208,6 +301,7 @@ static TPTrack *TPTrackForPath(NSString *path) {
     // the queue changed behind our back (another client): re-sync
     if ([[s objectForKey:@"qcount"] intValue] != (int)[queue count]) [self syncMirrorFromService];
     [self applyState:s];
+#endif
 }
 
 - (void)applyState:(NSDictionary *)s {
@@ -282,29 +376,127 @@ static TPTrack *TPTrackForPath(NSString *path) {
 
 #pragma mark - commands
 
+#if TP_IS_TEST_BUILD
+static NSString *const kTPTrackBookmarks = @"TPTrackBookmarksV1";
+static const NSUInteger kTPTrackBookmarkLimit = 128;
+
+// Explicit selection only. One fresh, read-only sample of the song being left.
+- (double)bookmarkStartForTrack:(TPTrack *)target {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray *saved = [ud arrayForKey:kTPTrackBookmarks];
+    NSDictionary *reply = TPIPCRequest([NSDictionary dictionaryWithObject:@"state" forKey:@"cmd"], 0.6);
+    NSDictionary *sample = [reply objectForKey:@"state"];
+    if (TPTestStateShape(sample) && [[sample objectForKey:@"qindex"] intValue] >= 0 &&
+        ![sample objectForKey:@"error"]) {
+        NSString *path = [sample objectForKey:@"path"];
+        double time = [[sample objectForKey:@"time"] doubleValue];
+        double duration = [[sample objectForKey:@"duration"] doubleValue];
+        if (isfinite(time) && time >= 0) {
+            NSMutableArray *updated = [NSMutableArray array];
+            if (time > 0 && (!isfinite(duration) || duration <= 0 || time < duration - 2.0)) {
+                [updated addObject:[NSDictionary dictionaryWithObjectsAndKeys:path, @"path",
+                                    [NSNumber numberWithDouble:time], @"time", nil]];
+            }
+            for (id entry in saved) {
+                if ([updated count] >= kTPTrackBookmarkLimit) break;
+                if (![entry isKindOfClass:[NSDictionary class]] || [[entry objectForKey:@"path"] isEqual:path]) continue;
+                [updated addObject:entry];
+            }
+            [ud setObject:updated forKey:kTPTrackBookmarks];
+            [ud synchronize];
+            saved = updated;
+        }
+    }
+    NSUInteger checked = 0;
+    for (id entry in saved) {
+        if (checked++ >= kTPTrackBookmarkLimit) break;
+        if (![entry isKindOfClass:[NSDictionary class]] ||
+            ![[entry objectForKey:@"path"] isEqual:target.path]) continue;
+        id value = [entry objectForKey:@"time"];
+        if (![value isKindOfClass:[NSNumber class]]) return 0;
+        double time = [value doubleValue], duration = target.duration;
+        return (isfinite(time) && time > 0 && (duration <= 0 || time < duration - 2.0)) ? time : 0;
+    }
+    return 0;
+}
+#endif
+
 - (void)simple:(NSString *)cmd { [self run:[NSDictionary dictionaryWithObject:cmd forKey:@"cmd"]]; }
 
 - (void)playTracks:(NSArray *)tracks startIndex:(int)index {
+    [self playTracks:tracks startIndex:index resumeSelectedTrack:NO];
+}
+
+- (void)playSelectedTrackIn:(NSArray *)tracks atIndex:(int)index {
+    [self playTracks:tracks startIndex:index resumeSelectedTrack:YES];
+}
+
+- (void)playTracks:(NSArray *)tracks startIndex:(int)index resumeSelectedTrack:(BOOL)resume {
     if ([tracks count] == 0) return;
     if (index < 0 || index >= (int)[tracks count]) index = 0;
+    double start = 0;
+#if TP_IS_TEST_BUILD
+    if (resume) start = [self bookmarkStartForTrack:[tracks objectAtIndex:index]];
+#else
+    (void)resume;
+#endif
     [queue setArray:tracks];
     restoredOnce = YES;
     // Tapping a song/album plays it in order: a Shuffle button only shuffles the queue it started.
     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"TPShuffle"];
     [self run:[NSDictionary dictionaryWithObjectsAndKeys:@"setQueue", @"cmd", [self pathsOf:tracks], @"paths",
                [NSNumber numberWithInt:index], @"index", [NSNumber numberWithBool:YES], @"play",
-               [NSNumber numberWithDouble:0], @"time", [NSNumber numberWithBool:NO], @"shuffle", nil]];
+               [NSNumber numberWithDouble:start], @"time", [NSNumber numberWithBool:NO], @"shuffle", nil]];
     [self saveState];
 }
 
 - (void)playTracksShuffled:(NSArray *)tracks {
     if ([tracks count] == 0) return;
-    [queue setArray:tracks];
+    NSArray *firstPool = tracks;
+#if TP_IS_TEST_BUILD
+    // tempod already shuffles a queue and appends without interrupting audio.
+    // Start with the fresh subset, then tack a few recent songs on the tail.
+    // This preserves the Shuffle indicator and keeps all tracks in each normal round.
+    NSMutableArray *later = [NSMutableArray array];
+    if ([tracks count] > 1) {
+        NSMutableSet *available = [NSMutableSet setWithArray:[self pathsOf:tracks]];
+        NSMutableSet *avoid = [NSMutableSet set];
+        NSUInteger cap = MIN((NSUInteger)5, MAX((NSUInteger)1, [tracks count] / 3));
+        NSString *playingPath = [[self currentTrack] path];
+        if (playingPath && [available containsObject:playingPath]) [avoid addObject:playingPath];
+        for (NSDictionary *event in [[TPHistory shared] recentTrackEvents]) {
+            if ([avoid count] >= cap) break;
+            NSString *path = [event objectForKey:@"path"];
+            if (path && [available containsObject:path]) [avoid addObject:path];
+        }
+        NSMutableArray *fresh = [NSMutableArray arrayWithCapacity:[tracks count]];
+        for (TPTrack *track in tracks) {
+            if ([avoid containsObject:track.path]) [later addObject:track];
+            else [fresh addObject:track];
+        }
+        if ([fresh count] && [later count] <= cap) firstPool = fresh;
+        else [later removeAllObjects]; // avoid crowding a tiny or duplicated queue
+        for (NSUInteger i = [later count]; i > 1; i--)
+            [later exchangeObjectAtIndex:i - 1 withObjectAtIndex:(NSUInteger)(arc4random() % (uint32_t)i)];
+    }
+#endif
+    [queue setArray:firstPool];
     restoredOnce = YES;
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"TPShuffle"];
-    [self run:[NSDictionary dictionaryWithObjectsAndKeys:@"setQueue", @"cmd", [self pathsOf:tracks], @"paths",
+    NSDictionary *reply = [self run:[NSDictionary dictionaryWithObjectsAndKeys:@"setQueue", @"cmd", [self pathsOf:firstPool], @"paths",
                [NSNumber numberWithInt:0], @"index", [NSNumber numberWithBool:YES], @"play",
                [NSNumber numberWithBool:YES], @"shuffled", [NSNumber numberWithDouble:0], @"time", nil]];
+#if TP_IS_TEST_BUILD
+    if ([[reply objectForKey:@"ok"] boolValue] && !serviceUnavailable) {
+        for (TPTrack *track in later) {
+            NSDictionary *added = [self run:[NSDictionary dictionaryWithObjectsAndKeys:@"append", @"cmd", track.path, @"path", nil]];
+            // Appending is not idempotent: never retry an ambiguous response.
+            if (![[added objectForKey:@"ok"] boolValue] || serviceUnavailable) break;
+        }
+    }
+#else
+    (void)reply;
+#endif
     [self saveState];
 }
 
@@ -357,6 +549,16 @@ static TPTrack *TPTrackForPath(NSString *path) {
     TPTrack *cur = [self currentTrack];
     if (!cur || [queue count] == 0) return;
     int qi = [self currentQueueIndex];
+#if TP_IS_TEST_BUILD
+    if (!remote || serviceUnavailable || !TPTestStateShape(state) ||
+        (int)[queue count] != [[state objectForKey:@"qcount"] intValue] ||
+        ![cur.path isEqualToString:[state objectForKey:@"path"]]) return;
+    // Use the daemon's sampled position rather than a UI clock extrapolation.
+    double checkpointTime = [[state objectForKey:@"time"] doubleValue];
+    if (!isfinite(checkpointTime) || checkpointTime < 0) return;
+#else
+    double checkpointTime = [self currentTime];
+#endif
     int limit = (int)[queue count] < 1000 ? (int)[queue count] : 1000;
     int start = 0;
     if ((int)[queue count] > limit) start = qi > limit / 2 ? qi - limit / 2 : 0;
@@ -368,8 +570,15 @@ static TPTrack *TPTrackForPath(NSString *path) {
     }
     NSDictionary *st = [NSDictionary dictionaryWithObjectsAndKeys:
                         paths, @"paths", [NSNumber numberWithInt:curIndex], @"index",
-                        [NSNumber numberWithDouble:[self currentTime]], @"time", nil];
+                        [NSNumber numberWithDouble:checkpointTime], @"time", nil];
+#if TP_IS_TEST_BUILD
+    NSMutableDictionary *checkpoint = [NSMutableDictionary dictionaryWithDictionary:st];
+    [checkpoint setObject:[state objectForKey:@"shuffle"] forKey:@"shuffle"];
+    [checkpoint setObject:[state objectForKey:@"repeat"] forKey:@"repeat"];
+    [ud setObject:checkpoint forKey:@"TPState"];
+#else
     [ud setObject:st forKey:@"TPState"];
+#endif
     [ud synchronize];
 }
 
@@ -394,6 +603,11 @@ static TPTrack *TPTrackForPath(NSString *path) {
 }
 
 - (void)restoreStateFromLibrary {
+#if TP_IS_TEST_BUILD
+    // The daemon's current queue is authoritative; a test build must not
+    // restore its own saved queue over it. Just remap track objects.
+    [self remapMirror];
+#else
     if ([[TPLibrary shared].tracks count] == 0) return;
     if ([queue count] > 0 || restoredOnce) {      // something is already loaded / playing: just refresh the objects
         [self remapMirror];
@@ -422,5 +636,6 @@ static TPTrack *TPTrackForPath(NSString *path) {
                [NSNumber numberWithBool:[ud boolForKey:@"TPShuffle"]], @"shuffle", nil]];
     [self run:[NSDictionary dictionaryWithObjectsAndKeys:@"setRepeat", @"cmd",
                [NSNumber numberWithInt:(int)[ud integerForKey:@"TPRepeat"]], @"value", nil]];
+#endif
 }
 @end

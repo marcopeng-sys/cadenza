@@ -1,4 +1,5 @@
 #import "TPArtistImages.h"
+#import "TPBuildConfig.h"
 #import "TPArtwork.h"
 #import "TPDeezer.h"
 #import "TPTheme.h"
@@ -202,7 +203,7 @@ static CGImageRef TPCreateSquareFromData(NSData *data) {
         cond = [[NSCondition alloc] init];
         NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
-        dir = [[[base stringByAppendingPathComponent:@"Tempo"] stringByAppendingPathComponent:@"artists"] retain];
+        dir = [[[base stringByAppendingPathComponent:@TP_SUPPORT_DIR] stringByAppendingPathComponent:@"artists"] retain];
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
         for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL])

@@ -1,4 +1,5 @@
 #import "TPArtwork.h"
+#import "TPBuildConfig.h"
 #import "TPLibrary.h"
 #import "TPTags.h"
 #import "TPViews.h"
@@ -78,7 +79,7 @@ CGImageRef TPCreateThumbFromSource(CGImageSourceRef src, int px) {
         if (scale < 1.0f) scale = 1.0f;
         NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
-        dir = [[[base stringByAppendingPathComponent:@"Tempo"] stringByAppendingPathComponent:@"art"] retain];
+        dir = [[[base stringByAppendingPathComponent:@TP_SUPPORT_DIR] stringByAppendingPathComponent:@"art"] retain];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     }
     return self;

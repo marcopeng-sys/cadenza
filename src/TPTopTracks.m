@@ -1,4 +1,5 @@
 #import "TPTopTracks.h"
+#import "TPBuildConfig.h"
 #import <math.h>
 #import "TPArtistImages.h"
 #import "TPModels.h"
@@ -106,7 +107,7 @@ static NSArray *TPAlbumKeys(TPArtist *a) {
         [queue setMaxConcurrentOperationCount:1];
         NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
-        dir = [[[base stringByAppendingPathComponent:@"Tempo"] stringByAppendingPathComponent:@"toptracks"] retain];
+        dir = [[[base stringByAppendingPathComponent:@TP_SUPPORT_DIR] stringByAppendingPathComponent:@"toptracks"] retain];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     }
     return self;

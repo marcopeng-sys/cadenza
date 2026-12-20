@@ -20,7 +20,10 @@
 - (void)openSearch;              // pushes the global search page (the search bars on the tabs just call this)
 @end
 
-@interface TPSongsController : TPBaseController {
+@interface TPSongsController : TPBaseController <UIAlertViewDelegate> {
+    NSString *pendingTrashPath;
+    unsigned long long pendingTrashBytes;
+    double pendingTrashMtime;
     NSArray *letters;
     NSArray *sections;
     TPSearchField *search;

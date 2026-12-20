@@ -24,11 +24,14 @@ extern NSString *const TPPlayerQueueChangedNotification;
     NSLock *eqLock;               // guards eqPending / eqSending (the service is told about the equalizer off the main thread)
     NSDictionary *eqPending;      // latest equalizer command not yet sent to the service
     BOOL eqSending;
+    BOOL serviceUnavailable;      // remote-only test build: daemon did not answer
 }
 @property (nonatomic, readonly) NSArray *queue;
 @property (nonatomic, assign) BOOL shuffle;
 @property (nonatomic, assign) TPRepeatMode repeatMode;
 @property (nonatomic, readonly) BOOL usingBackgroundService;
+/* Remote-only test build: YES when the shared tempod daemon is not answering. */
+@property (nonatomic, readonly) BOOL serviceUnavailable;
 
 + (TPPlayer *)shared;
 + (BOOL)backgroundPlaybackEnabled;
@@ -44,6 +47,7 @@ extern NSString *const TPPlayerQueueChangedNotification;
 - (NSArray *)upcomingTracks;
 
 - (void)playTracks:(NSArray *)tracks startIndex:(int)index;
+- (void)playSelectedTrackIn:(NSArray *)tracks atIndex:(int)index;
 - (void)playTracksShuffled:(NSArray *)tracks;
 - (void)togglePlayPause;
 - (void)play;

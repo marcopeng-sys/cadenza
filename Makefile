@@ -13,21 +13,44 @@ ARCHS = armv6 armv7 arm64
 TARGET = iphone:clang:4.3:4.0
 THEOS_PACKAGE_SCHEME =
 FINALPACKAGE = 1
-INSTALL_TARGET_PROCESSES = Tempo
 
 include $(THEOS)/makefiles/common.mk
 
+# TEST_BUILD=1 builds the standalone remote-only test app. It installs as
+# TempoTest.app with its own bundle id / data dir, and NEVER ships tempod.
+TEST_BUILD ?= 0
+ifeq ($(TEST_BUILD),1)
+APPLICATION_NAME = TempoTest
+INSTALL_TARGET_PROCESSES = TempoTest
+else
 APPLICATION_NAME = Tempo
+INSTALL_TARGET_PROCESSES = Tempo
+endif
 OPUS = third_party/opus
 OPUS_FILES = $(wildcard $(OPUS)/celt/*.c $(OPUS)/silk/*.c $(OPUS)/src/*.c)
 # playback engine code shared by the app and the background service
 SHARED_FILES = src/TPEngines.m src/TPPlayerCore.m src/TPIPC.m src/TPTags.m src/TPID3.m src/tp_opusfile.c src/tp_flac.c src/tp_mp4.c src/tp_mp4opus.c src/tp_eq.c $(OPUS_FILES)
 APP_FILES = $(filter-out $(SHARED_FILES),$(wildcard src/*.m))
-Tempo_FILES = $(APP_FILES) $(SHARED_FILES)
-Tempo_FRAMEWORKS = UIKit Foundation CoreFoundation CoreGraphics QuartzCore AudioToolbox ImageIO
+# P3-R1: audio-info parsers are App-only (Now Playing display); never linked
+# into tempod. Kept out of SHARED_FILES so the daemon stays unchanged.
+AUDIO_INFO_FILES = src/tp_mp3header.c src/tp_flacinfo.c src/tp_opusinfo.c
+Tempo_FILES = $(APP_FILES) $(SHARED_FILES) $(AUDIO_INFO_FILES)
+Tempo_FRAMEWORKS = UIKit Foundation CoreFoundation CoreGraphics QuartzCore AudioToolbox ImageIO MediaPlayer
 Tempo_CFLAGS = -fno-objc-arc -O2 -Wall -Wno-unused-variable \
 	-DHAVE_CONFIG_H -I$(OPUS) -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/fixed -I$(OPUS)/src -Isrc -Ithird_party/dr_flac -w
+ifeq ($(TEST_BUILD),1)
+Tempo_CFLAGS += -DTP_TEST_BUILD=1
+endif
 Tempo_CODESIGN_FLAGS = -Sentitlements.plist
+
+# Theos derives instance variables from APPLICATION_NAME. When TEST_BUILD=1
+# the instance is TempoTest, so mirror the Tempo_* settings to TempoTest_*.
+ifeq ($(TEST_BUILD),1)
+TempoTest_FILES = $(Tempo_FILES)
+TempoTest_FRAMEWORKS = $(Tempo_FRAMEWORKS)
+TempoTest_CFLAGS = $(Tempo_CFLAGS)
+TempoTest_CODESIGN_FLAGS = $(Tempo_CODESIGN_FLAGS)
+endif
 
 include $(THEOS_MAKE_PATH)/application.mk
 

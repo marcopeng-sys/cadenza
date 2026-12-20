@@ -134,12 +134,166 @@ static void ReadMvhd(FILE *f, const Box *b, TPMp4Info *t) {
     if (scale) t->duration = (double)dur / (double)scale;
 }
 
+// P3: read the first audio sample entry (mp4a/alac) under stbl/stsd.
+// AudioSampleEntry layout after the 8-byte box header: 6 reserved + 2 dri +
+// 8 reserved + 2 channels + 2 sampleSize + 2 pre_defined + 2 reserved +
+// 4 sampleRate (16.16 fixed point). Bounded read; no decoding.
+static void ReadStsd(FILE *f, const Box *stsd, TPMp4Info *t) {
+    uint8_t h[8 + 8 + 28];
+    if (fseeko(f, (off_t)stsd->payload, SEEK_SET) != 0) return;
+    if (fread(h, 1, 8 + 8, f) != 8 + 8) return;   // version/flags + entry_count
+    Box e;
+    int64_t p = stsd->payload + 8;
+    while (ReadBox(f, p, stsd->end, &e)) {
+        int codec = 0;
+        if (e.type == FOURCC('m', 'p', '4', 'a')) codec = 1;
+        else if (e.type == FOURCC('a', 'l', 'a', 'c')) codec = 2;
+        if (codec) {
+            int64_t q = e.payload + 8;   // 6 reserved + 2 data_reference_index
+            if (fseeko(f, (off_t)q, SEEK_SET) != 0) break;
+            if (fread(h, 1, 20, f) != 20) break;
+            // h[0..7] reserved, h[8..9] channels, h[10..11] sample size,
+            // h[12..13] pre_defined, h[14..15] reserved, h[16..19] sample rate.
+            int ch = (h[8] << 8) | h[9];
+            uint32_t sr = be32(h + 16) >> 16;
+            if (ch >= 1 && ch <= 8) t->channels = ch;
+            if (sr >= 8000 && sr <= 192000) t->sampleRate = (int)sr;
+            t->audioCodec = codec;
+
+            // BUG-04: parse child boxes for the real codec configuration.
+            // For ALAC, the generic sampleSize is NOT reliable: use the
+            // sampleSize byte in the ALAC magic cookie (offset 4).
+            // For AAC, read esds ObjectTypeIndication to identify the profile.
+            int64_t cp = e.payload + 28;   // 8 sample-entry hdr + 8 reserved/dri + 12 audio fields
+            Box c;
+            while (cp + 8 <= e.end && ReadBox(f, cp, e.end, &c)) {
+                if (codec == 2 && c.type == FOURCC('a', 'l', 'a', 'c')) {
+                    /* Inner alac config box is a FullBox: 4-byte version/flags
+                     * followed by the fixed 24-byte ALACSpecificConfig
+                     * (verified locally against ffmpeg 16-bit/24-bit samples
+                     * via tests/inspect_alac.py, box-hierarchy walk):
+                     *   frameLength u32BE @0, compatibleVersion u8 @4,
+                     *   bitDepth u8 @5, pb @6, mb @7, kb @8, numChannels u8 @9,
+                     *   avgBitRate u32BE @16, sampleRate u32BE @20.
+                     * This is the standard structure - NO byte scanning. */
+                    uint8_t cookie[4 + 24];
+                    size_t want = (size_t)(c.end - c.payload);
+                    if (want > sizeof(cookie)) want = sizeof(cookie);
+                    if (want >= 4 + 24 &&
+                        fseeko(f, (off_t)c.payload, SEEK_SET) == 0 &&
+                        fread(cookie, 1, want, f) == want) {
+                        const uint8_t *cfg = cookie + 4;   /* skip version/flags */
+                        int bitDepth = cfg[5];
+                        int numCh = cfg[9];
+                        uint32_t sr = be32(cfg + 20);
+                        if (bitDepth >= 4 && bitDepth <= 32) t->bitsPerSample = bitDepth;
+                        if (numCh >= 1 && numCh <= 8) t->channels = numCh;
+                        if (sr >= 8000 && sr <= 192000) t->sampleRate = (int)sr;
+                        t->aacProfile = 4;                 /* ALAC confirmed by config */
+                    }
+                    break;
+                }
+                if (codec == 1 && c.type == FOURCC('e', 's', 'd', 's')) {
+                    uint8_t esds[64];
+                    size_t want = (size_t)(c.end - c.payload);
+                    if (want > sizeof(esds)) want = sizeof(esds);
+                    if (fseeko(f, (off_t)c.payload, SEEK_SET) == 0 && fread(esds, 1, want, f) == want) {
+                        /* P3-R2 BUG-04: structured MPEG-4 descriptor walk.
+                         * esds payload = 4-byte FullBox version/flags, then
+                         * ES_Descriptor(0x03) -> DecoderConfigDescriptor(0x04).
+                         * The OTI is the FIRST byte of the 0x04 descriptor
+                         * payload. Never scan arbitrary bytes (a size byte
+                         * could equal 0x40 and be misread as AAC-LC). */
+                        uint8_t oti = 0;
+                        /* Walk descriptors: read tag + expanded size, return
+                         * payload start/size. Uses stdint only. */
+                        /* top level: ES_Descriptor (0x03) */
+                        size_t p = 4;   /* skip FullBox version/flags */
+                        size_t esStart = 0, esEnd = 0;
+                        while (p + 2 <= want) {
+                            uint8_t tag = esds[p++];
+                            size_t sz = 0; int nb = 0; uint8_t sb;
+                            do { if (p >= want || nb >= 4) { sz = 0; break; }
+                                 sb = esds[p++]; nb++; sz = (sz << 7) | (sb & 0x7F); } while (sb & 0x80);
+                            if (sz == 0 || p + sz > want) break;
+                            if (tag == 0x03) { esStart = p; esEnd = p + sz; break; }
+                            p += sz;
+                        }
+                        /* inside ES_Descriptor: ES_ID(2) + flags(1), then
+                         * DecoderConfigDescriptor (0x04) */
+                        if (esStart && esEnd >= esStart + 3) {
+                            p = esStart + 3;
+                            while (p + 2 <= esEnd) {
+                                uint8_t tag = esds[p++];
+                                size_t sz = 0; int nb = 0; uint8_t sb;
+                                do { if (p >= esEnd || nb >= 4) { sz = 0; break; }
+                                     sb = esds[p++]; nb++; sz = (sz << 7) | (sb & 0x7F); } while (sb & 0x80);
+                                if (sz == 0 || p + sz > esEnd) break;
+                                if (tag == 0x04) { oti = esds[p]; break; }  /* OTI = first payload byte */
+                                p += sz;
+                            }
+                        }
+                        if (oti == 0x40 || oti == 0x69) t->aacProfile = 1;      /* AAC-LC */
+                        else if (oti == 0x66) t->aacProfile = 2;                 /* HE-AAC */
+                        else if (oti == 0x67 || oti == 0x68) t->aacProfile = 3;  /* HE-AACv2 */
+                        /* otherwise leave profile unknown -> display generic AAC */
+                    }
+                    break;
+                }
+                cp = c.end;
+            }
+            // ALAC without a readable cookie: do NOT trust generic sampleSize.
+            if (codec == 2 && t->aacProfile != 4) t->bitsPerSample = 0;
+            break;
+        }
+        p = e.end;
+    }
+}
+
+static void ReadMinf(FILE *f, const Box *minf, TPMp4Info *t) {
+    Box c;
+    int64_t p = minf->payload;
+    while (ReadBox(f, p, minf->end, &c)) {
+        if (c.type == FOURCC('s', 't', 'b', 'l')) {
+            Box s;
+            int64_t q = c.payload;
+            while (ReadBox(f, q, c.end, &s)) {
+                if (s.type == FOURCC('s', 't', 's', 'd')) { ReadStsd(f, &s, t); break; }
+                q = s.end;
+            }
+            break;
+        }
+        p = c.end;
+    }
+}
+
+static void ReadMdia(FILE *f, const Box *mdia, TPMp4Info *t) {
+    Box c;
+    int64_t p = mdia->payload;
+    while (ReadBox(f, p, mdia->end, &c)) {
+        if (c.type == FOURCC('m', 'i', 'n', 'f')) { ReadMinf(f, &c, t); break; }
+        p = c.end;
+    }
+}
+
+static void ReadTrak(FILE *f, const Box *trak, TPMp4Info *t) {
+    if (t->audioCodec) return;   // first track is usually video; keep looking for audio
+    Box c;
+    int64_t p = trak->payload;
+    while (ReadBox(f, p, trak->end, &c)) {
+        if (c.type == FOURCC('m', 'd', 'i', 'a')) { ReadMdia(f, &c, t); break; }
+        p = c.end;
+    }
+}
+
 static void ReadMoov(FILE *f, const Box *moov, TPMp4Info *t) {
     Box c;
     int64_t p = moov->payload;
     while (ReadBox(f, p, moov->end, &c)) {
         if (c.type == FOURCC('m', 'v', 'h', 'd')) {
             ReadMvhd(f, &c, t);
+        } else if (c.type == FOURCC('t', 'r', 'a', 'k')) {
+            ReadTrak(f, &c, t);
         } else if (c.type == FOURCC('u', 'd', 't', 'a')) {
             Box u;
             int64_t q = c.payload;

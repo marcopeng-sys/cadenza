@@ -16,6 +16,7 @@ void tp_flac_close(TPFlac *f);
 
 int tp_flac_channels(const TPFlac *f);
 int tp_flac_sample_rate(const TPFlac *f);
+int tp_flac_bits_per_sample(const TPFlac *f);   /* from STREAMINFO, 0 if unknown */
 int64_t tp_flac_total_frames(const TPFlac *f);          /* 0 if the header does not say */
 const TPOpusTags *tp_flac_tags(const TPFlac *f);
 

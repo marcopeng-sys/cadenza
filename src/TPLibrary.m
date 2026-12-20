@@ -1,4 +1,5 @@
 #import "TPLibrary.h"
+#import "TPBuildConfig.h"
 #import "TPID3.h"
 #import "TPTags.h"
 #include <sys/stat.h>
@@ -125,7 +126,7 @@ static NSDictionary *TPBuildIndexes(NSArray *input) {
 + (NSString *)supportDirectory {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
     NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
-    NSString *dir = [base stringByAppendingPathComponent:@"Tempo"];
+    NSString *dir = [base stringByAppendingPathComponent:@TP_SUPPORT_DIR];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     return dir;
 }

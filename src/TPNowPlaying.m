@@ -5,12 +5,33 @@
 #import "TPModels.h"
 #import "TPLyrics.h"
 #import "TPArtistImages.h"
+#import "TPAudioInfo.h"
+#import "TPBuildConfig.h"
+#import "TPFavorites.h"
+#import "TPMusicTrash.h"
+#import "TPLibrary.h"
 #import <QuartzCore/QuartzCore.h>
+#include <sys/stat.h>
+#include <math.h>
+
+#if TP_IS_TEST_BUILD
+@interface TPNowPlayingController ()
+- (void)clearTransportHold;
+- (void)updateFavoriteButton;
+- (void)toggleFavorite;
+- (void)transportHold:(UILongPressGestureRecognizer *)g;
+- (void)repeatTransportHoldIfDue;
+- (void)transportWillResignActive:(NSNotification *)note;
+@end
+#endif
 
 @implementation TPNowPlayingController
-@synthesize delegate, sheetSize, bottomInset;
+@synthesize delegate, sheetSize, bottomInset, volumeSliderOn;
 
 - (void)viewDidUnload {
+#if TP_IS_TEST_BUILD
+    [self clearTransportHold];
+#endif
     // iOS 4 may unload an off-screen controller's view under memory pressure.
     // These ivars are non-owning pointers into that view hierarchy.
     [timer invalidate];
@@ -25,9 +46,11 @@
     titleLabel = nil;
     artistLabel = nil;
     albumLabel = nil;
+    audioInfoLabel = nil;       // non-owning pointer into the unloaded view
     elapsedLabel = nil;
     remainingLabel = nil;
     scrubber = nil;
+    volumeView = nil;           // non-owning pointer into the unloaded view hierarchy
     playButton = nil;
     prevButton = nil;
     nextButton = nil;
@@ -36,6 +59,8 @@
     closeButton = nil;
     queueButton = nil;
     lyricsButton = nil;
+    favoriteButton = nil;
+    trashCurrentButton = nil;
     lyricsView = nil;
     miniArt = nil;
     miniTitle = nil;
@@ -46,6 +71,10 @@
 }
 
 - (void)dealloc {
+#if TP_IS_TEST_BUILD
+    [self clearTransportHold];
+#endif
+    [pendingCurrentTrash release];
     [queueRows release];
     [timer invalidate];
     [lyricsTimer invalidate];
@@ -74,6 +103,68 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     return b;
 }
 
+// P3-R1: opt-in on-screen volume slider. Default OFF (Marco's broken hardware
+// keys are the exception, not the rule). NSUserDefaults is bundle-scoped, so
+// the test build and release build keep independent settings.
++ (BOOL)volumeSliderEnabled {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:@"TPShowVolumeSlider"] == nil) return NO;
+    return [ud boolForKey:@"TPShowVolumeSlider"];
+}
+
+#if TP_IS_TEST_BUILD
+static UIImage *TPNowPlayingTrashIcon(UIColor *color) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24, 24), NO, 0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, 1.75);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextMoveToPoint(ctx, 3.5, 6.5);
+        CGContextAddLineToPoint(ctx, 20.5, 6.5);
+        CGContextMoveToPoint(ctx, 9, 6.5);
+        CGContextAddLineToPoint(ctx, 9, 3.5);
+        CGContextAddLineToPoint(ctx, 15, 3.5);
+        CGContextAddLineToPoint(ctx, 15, 6.5);
+        CGContextMoveToPoint(ctx, 5.5, 6.5);
+        CGContextAddLineToPoint(ctx, 6.7, 20.5);
+        CGContextAddLineToPoint(ctx, 17.3, 20.5);
+        CGContextAddLineToPoint(ctx, 18.5, 6.5);
+        CGContextMoveToPoint(ctx, 10, 10);
+        CGContextAddLineToPoint(ctx, 10, 17);
+        CGContextMoveToPoint(ctx, 14, 10);
+        CGContextAddLineToPoint(ctx, 14, 17);
+        CGContextStrokePath(ctx);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+static UIImage *TPFavoriteHeart(UIColor *color, BOOL filled) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(22, 22), NO, 0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx) {
+        CGContextSetStrokeColorWithColor(ctx, color.CGColor);
+        CGContextSetFillColorWithColor(ctx, color.CGColor);
+        CGContextSetLineWidth(ctx, 1.65);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextMoveToPoint(ctx, 11, 19);
+        CGContextAddCurveToPoint(ctx, 9, 17, 1.5, 12.5, 1.5, 7.8);
+        CGContextAddCurveToPoint(ctx, 1.5, 2.5, 8.2, 1, 11, 6.2);
+        CGContextAddCurveToPoint(ctx, 13.8, 1, 20.5, 2.5, 20.5, 7.8);
+        CGContextAddCurveToPoint(ctx, 20.5, 12.5, 13, 17, 11, 19);
+        CGContextClosePath(ctx);
+        if (filled) CGContextFillPath(ctx);
+        else CGContextStrokePath(ctx);
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+#endif
+
 - (void)loadView {
     CGSize sz = sheetSize;
     if (sz.width < 1 || sz.height < 1) sz = [[UIScreen mainScreen] applicationFrame].size;
@@ -90,10 +181,20 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     [backdrop release];
 
     // ---- layout, anchored from the bottom so taller screens just get more air
-    CGFloat playCY = H - 40 - bottomInset;
+    // P3-R1: the volume slider strip exists only when the user opted in
+    // (TPShowVolumeSlider, default OFF). ON reserves 18 pt below the transport
+    // row (playCY = H-62); OFF restores the original control space and gives
+    // the artwork back the 32 pt. No control overlaps either way.
+    volumeSliderOn = [[self class] volumeSliderEnabled];
+    // P3-R2 BUG-02: OFF must keep the 72pt play button fully inside the view.
+    // play button half-height is 36; 30 left the bottom 6pt clipped on 320x480.
+    CGFloat playCY = H - (volumeSliderOn ? 62 : 40) - bottomInset;
     CGFloat timesY = playCY - 58;
     CGFloat scrubY = timesY - 22;
-    CGFloat artistY = scrubY - 46;
+    // P3: lift the title/artist/album block by 16 pt to make one line for the
+    // audio-source info row between the album name and the progress bar.
+    // scrubY/playCY stay anchored to the bottom, so no control is squeezed.
+    CGFloat artistY = scrubY - 62;
     CGFloat albumY = artistY + 22;
     CGFloat titleY = artistY - 28;
     CGFloat topPad = 44;
@@ -111,6 +212,19 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     queueButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:[TPTheme ink75]]);
     [v addSubview:queueButton];
+#if TP_IS_TEST_BUILD
+    favoriteButton = TPIconButton(CGRectMake(W - 110, 0, 44, 42), @selector(toggleFavorite), self);
+    favoriteButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [favoriteButton setImage:TPFavoriteHeart([TPTheme ink75], NO) forState:UIControlStateNormal];
+    [favoriteButton setImage:TPFavoriteHeart([TPTheme accent], YES) forState:UIControlStateSelected];
+    [v addSubview:favoriteButton];
+    CGFloat trashWidth = MIN(54.0, MAX(0.0, CGRectGetMinX(closeButton.frame) - 64.0));
+    trashCurrentButton = TPIconButton(CGRectMake(64, 3, trashWidth, 39), @selector(confirmTrashCurrent), self);
+    TPSetDimButtonImage(trashCurrentButton, TPNowPlayingTrashIcon([TPTheme accent]));
+    [trashCurrentButton setImage:TPNowPlayingTrashIcon([TPTheme ink50]) forState:UIControlStateDisabled];
+    trashCurrentButton.accessibilityLabel = @"Move current song to Trash";
+    [v addSubview:trashCurrentButton];
+#endif
 
     lyricsButton = TPIconButton(CGRectMake(8, 4, 56, 38), @selector(toggleLyrics), self);
     [v addSubview:lyricsButton];
@@ -177,6 +291,12 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     albumLabel = TPLabel(CGRectMake(24, albumY, W - 48, 18), [TPTheme font:13], [TPTheme ink50], UITextAlignmentCenter);
     [v addSubview:albumLabel];
 
+    // P3: audio-source info (FLAC · 44.1 kHz · 16-bit · 2ch, ...). Empty by
+    // default; filled on track change only when a reliable value is parsed.
+    audioInfoLabel = TPLabel(CGRectMake(16, albumY + 18, W - 32, 16), [TPTheme font:11], [TPTheme ink50], UITextAlignmentCenter);
+    audioInfoLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:audioInfoLabel];
+
     scrubber = [[TPScrubber alloc] initWithFrame:CGRectMake(14, scrubY, W - 28, 30)];
     [scrubber addTarget:self action:@selector(scrubMoved) forControlEvents:UIControlEventValueChanged];
     [scrubber addTarget:self action:@selector(scrubEnded)
@@ -207,10 +327,37 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     else
         TPSetDimButtonImage(nextButton, [TPTheme icon:TPIconNext size:34 color:[TPTheme ink]]);
     [v addSubview:nextButton];
+#if TP_IS_TEST_BUILD
+    for (UIButton *button in [NSArray arrayWithObjects:prevButton, nextButton, nil]) {
+        button.exclusiveTouch = YES;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
+            initWithTarget:self action:@selector(transportHold:)];
+        hold.minimumPressDuration = 0.5;
+        hold.cancelsTouchesInView = YES;   // a recognized hold is never also a touch-up tap
+        [button addGestureRecognizer:hold];
+        [hold release];                   // owned by the button's view
+    }
+    prevButton.accessibilityHint = NSLocalizedString(@"Hold to go back 10 seconds", nil);
+    nextButton.accessibilityHint = NSLocalizedString(@"Hold to go forward 10 seconds", nil);
+#endif
     shuffleButton = TPIconButton(CGRectMake(6, playCY - 22, 48, 44), @selector(shuffleTapped), self);
     [v addSubview:shuffleButton];
     repeatButton = TPIconButton(CGRectMake(W - 54, playCY - 22, 48, 44), @selector(repeatTapped), self);
     [v addSubview:repeatButton];
+
+    // P3-R1: system volume slider is OPT-IN (TPShowVolumeSlider, default OFF).
+    // MPVolumeView controls system media volume directly - no PCM gain, no
+    // change to the decode/output chain, no coupling to tempod. OFF leaves no
+    // empty strip; the transport row moves down and the artwork grows.
+    if (volumeSliderOn) {
+        volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(20, H - 24 - bottomInset, W - 40, 18)];
+        volumeView.showsRouteButton = NO;   // NS_AVAILABLE_IPHONE(4_2)
+        volumeView.showsVolumeSlider = YES;
+        [v addSubview:volumeView];
+        [volumeView release];               // same ownership pattern as buttons
+    } else {
+        volumeView = nil;
+    }
 
     UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
     sw.direction = UISwipeGestureRecognizerDirectionDown;
@@ -231,6 +378,9 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+#if TP_IS_TEST_BUILD
+    [nc addObserver:self selector:@selector(transportWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
+#endif
     [nc addObserver:self selector:@selector(trackChanged) name:TPPlayerTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(stateChanged) name:TPPlayerStateChangedNotification object:nil];
     [nc addObserver:self selector:@selector(artLoaded:) name:TPArtworkDidLoadNotification object:nil];
@@ -245,7 +395,10 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 - (void)close { [delegate nowPlayingRequestsDismiss]; }
 
 - (void)willShow {
-    [self view];
+    // P3-R2: volume-slider setting changes are handled by the owner
+    // (TPRootController) BEFORE the view is added to the hierarchy. This
+    // controller no longer swaps its own view here - doing so after
+    // addSubview left the old view in the hierarchy and a stale frame pointer.
     shown = YES;
     [self trackChanged];
     [self stateChanged];
@@ -263,6 +416,9 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 
 - (void)didHide {
+#if TP_IS_TEST_BUILD
+    [self clearTransportHold];
+#endif
     [timer invalidate];
     timer = nil;
     shown = NO;
@@ -271,7 +427,20 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 
 - (void)tick {
+#if TP_IS_TEST_BUILD
+    [self repeatTransportHoldIfDue];
+#endif
     TPPlayer *p = [TPPlayer shared];
+#if TP_IS_TEST_BUILD
+    // Remote-only: make a missing shared daemon obvious instead of showing a
+    // silent dead player. Restore the album line once the service is back.
+    if ([p serviceUnavailable]) {
+        albumLabel.text = @"服务不可用 · tempod 未连接";
+    } else if ([albumLabel.text isEqualToString:@"服务不可用 · tempod 未连接"]) {
+        NSString *a = [[p currentTrack] album];
+        albumLabel.text = a ? a : @"";
+    }
+#endif
     double d = [p duration];
     double t = [p currentTime];
     scrubber.duration = d;
@@ -283,6 +452,9 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 
 - (void)scrubMoved {
+#if TP_IS_TEST_BUILD
+    [self clearTransportHold];
+#endif
     double t = scrubber.dragTime, d = scrubber.duration;
     elapsedLabel.text = TPFormatTime(t);
     remainingLabel.text = [@"-" stringByAppendingString:TPFormatTime(d > t ? d - t : 0)];
@@ -350,6 +522,7 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     titleLabel.hidden = showingLyrics;
     artistLabel.hidden = showingLyrics;
     albumLabel.hidden = showingLyrics;
+    audioInfoLabel.hidden = showingLyrics;
     TPSetDimButtonImage(queueButton, [TPTheme icon:TPIconQueue size:24 color:showingQueue ? [TPTheme accent] : [TPTheme ink75]]);
     TPSetDimButtonImage(lyricsButton, [TPTheme icon:TPIconLyrics size:24 color:showingLyrics ? [TPTheme accent] : [TPTheme ink75]]);
 }
@@ -455,11 +628,28 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
 }
 
 - (void)trackChanged {
+#if TP_IS_TEST_BUILD
+    [self clearTransportHold];
+    [self updateFavoriteButton];
+    trashCurrentButton.enabled = TPMusicTrashRelativePath([[[TPPlayer shared] currentTrack] path]) != nil;
+#endif
     if (showingQueue) [self reloadQueue];
     TPTrack *t = [[TPPlayer shared] currentTrack];
     titleLabel.text = t ? t.title : @"Not Playing";
     artistLabel.text = t ? t.artist : @"";
     albumLabel.text = t ? t.album : @"";
+    // P3: parse the current file's bounded header once per track change (not
+    // from the 0.5s UI timer). Empty string hides the row when unavailable.
+    if (t && [t.path length]) {
+        struct stat st;
+        unsigned long long sz = 0;
+        if (stat([t.path fileSystemRepresentation], &st) == 0 && st.st_size > 0)
+            sz = (unsigned long long)st.st_size;
+        NSString *info = [TPAudioInfo infoForPath:t.path fileSize:sz];
+        audioInfoLabel.text = info ? info : @"";
+    } else {
+        audioInfoLabel.text = @"";
+    }
     miniTitle.text = t ? t.title : @"";
     miniArtist.text = t ? t.artist : @"";
     [self updateArtForTrack:t];
@@ -501,6 +691,125 @@ static UIButton *TPIconButton(CGRect f, SEL sel, id target) {
     NSString *name = [t.albumRef.artist length] ? t.albumRef.artist : t.artist;     // the name the Artists tab groups by
     if ([name length]) [delegate nowPlayingRequestsArtistNamed:name];
 }
+#if TP_IS_TEST_BUILD
+- (void)updateFavoriteButton {
+    NSString *path = [[[TPPlayer shared] currentTrack] path];
+    favoriteButton.enabled = [path length] > 0;
+    favoriteButton.selected = TPFavoriteContainsPath(path);
+    favoriteButton.alpha = favoriteButton.enabled ? 1.0 : 0.35;
+    favoriteButton.accessibilityLabel = favoriteButton.selected ?
+        NSLocalizedString(@"Remove from Favorites", nil) : NSLocalizedString(@"Add to Favorites", nil);
+}
+
+- (void)toggleFavorite {
+    TPFavoriteTogglePath([[[TPPlayer shared] currentTrack] path]);
+    [self updateFavoriteButton];
+}
+
+- (void)confirmTrashCurrent {
+    if (pendingCurrentTrash) return;
+    TPTrack *track = [[TPPlayer shared] currentTrack];
+    NSString *relative = TPMusicTrashRelativePath(track.path);
+    if (!relative) return;
+    pendingCurrentTrash = [relative copy];
+    pendingCurrentBytes = track.fileSize;
+    pendingCurrentMtime = track.mtime;
+    NSString *body = [NSString stringWithFormat:@"%@\n\nSwitch to another song and move this one to Trash? You can restore it later.", track.title ?: [relative lastPathComponent]];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Move Current Song to Trash?" message:body
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Move to Trash", nil];
+    alert.tag = 186;
+    [alert show]; [alert release];
+}
+- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)index {
+    if (alert.tag != 186) return;
+    NSString *relative = [[pendingCurrentTrash retain] autorelease];
+    [pendingCurrentTrash release]; pendingCurrentTrash = nil;
+    if (index != 1 || !relative) return;
+    NSString *error = TPMusicTrashMoveCurrent(relative, pendingCurrentBytes, pendingCurrentMtime);
+    if (error) {
+        UIAlertView *failure = [[UIAlertView alloc] initWithTitle:@"Could Not Move Song" message:error delegate:nil
+            cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [failure show]; [failure release];
+    }
+}
+
+- (void)clearTransportHold {
+    transportHoldGesture = nil;
+    transportHoldNextAt = 0;
+    [transportHoldPath release];
+    transportHoldPath = nil;
+}
+
+- (void)transportWillResignActive:(NSNotification *)note {
+    [self clearTransportHold];
+}
+
+- (void)repeatTransportHoldIfDue {
+    UIGestureRecognizer *gesture = transportHoldGesture;
+    if (!gesture) return;
+    UIView *button = gesture.view;
+    TPPlayer *player = [TPPlayer shared];
+    UIGestureRecognizerState state = gesture.state;
+    if ((state != UIGestureRecognizerStateBegan && state != UIGestureRecognizerStateChanged) ||
+        !shown || !button.window || (button != prevButton && button != nextButton) ||
+        scrubber.dragging || player.serviceUnavailable ||
+        ![transportHoldPath isEqualToString:[[player currentTrack] path]] ||
+        !CGRectContainsPoint(button.bounds, [gesture locationInView:button])) {
+        [self clearTransportHold];
+        return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now < transportHoldNextAt) return;
+
+    double elapsed = [player currentTime], duration = [player duration];
+    if (!isfinite(elapsed) || !isfinite(duration) || duration <= 0.25) {
+        [self clearTransportHold];
+        return;
+    }
+    BOOL backwards = button == prevButton;
+    double edge = backwards ? 0.0 : duration - 0.25;
+    double target = elapsed + (backwards ? -15.0 : 15.0);
+    BOOL reachedEdge = backwards ? target <= edge : target >= edge;
+    if (reachedEdge) target = edge;
+    if ((backwards ? elapsed - target : target - elapsed) < 0.05) {
+        [self clearTransportHold];
+        return;
+    }
+    // One command per tick at most, no catch-up burst and no extra timer.
+    // Stop after the first hit on a track edge; never hold the tail in a loop.
+    if (reachedEdge) [self clearTransportHold];
+    else transportHoldNextAt = now + 0.95;
+    [player seekToTime:target];
+    if (player.serviceUnavailable) [self clearTransportHold];
+    if (showingLyrics) [self lyricsTick];
+}
+
+- (void)transportHold:(UILongPressGestureRecognizer *)gesture {
+    UIView *button = gesture.view;
+    if (!button || (button != prevButton && button != nextButton)) return;
+    UIGestureRecognizerState state = gesture.state;
+    if (state == UIGestureRecognizerStateBegan) {
+        [self clearTransportHold];
+        TPPlayer *player = [TPPlayer shared];
+        if (!shown || !button.window || scrubber.dragging || player.serviceUnavailable ||
+            !CGRectContainsPoint(button.bounds, [gesture locationInView:button])) return;
+        transportHoldPath = [[[player currentTrack] path] copy];
+        if (![transportHoldPath length]) {
+            [self clearTransportHold];
+            return;
+        }
+        transportHoldGesture = gesture;
+        [self tick];     // first jump at recognition, not at release
+        return;
+    }
+    if (transportHoldGesture != gesture) return;
+    if (state != UIGestureRecognizerStateChanged ||
+        !CGRectContainsPoint(button.bounds, [gesture locationInView:button])) {
+        [self clearTransportHold]; // an ended/cancelled hold never seeks
+    }
+}
+#endif
+
 - (void)togglePlay { [[TPPlayer shared] togglePlayPause]; }
 - (void)prevTapped { [[TPPlayer shared] previous]; }
 - (void)nextTapped { [[TPPlayer shared] next]; }

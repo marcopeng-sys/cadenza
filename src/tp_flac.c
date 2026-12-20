@@ -64,6 +64,7 @@ void tp_flac_close(TPFlac *f) {
 
 int tp_flac_channels(const TPFlac *f) { return (int)f->dr->channels; }
 int tp_flac_sample_rate(const TPFlac *f) { return (int)f->dr->sampleRate; }
+int tp_flac_bits_per_sample(const TPFlac *f) { return (int)f->dr->bitsPerSample; }
 int64_t tp_flac_total_frames(const TPFlac *f) { return (int64_t)f->dr->totalPCMFrameCount; }
 const TPOpusTags *tp_flac_tags(const TPFlac *f) { return &f->tags; }
 

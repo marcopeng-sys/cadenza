@@ -1,3 +1,4 @@
+#import "TPMusicTrash.h"
 #import "TPRootController.h"
 #import "TPControllers.h"
 #import "TPPlayer.h"
@@ -168,9 +169,17 @@ static const CGFloat kMiniH = 58;
 
 - (void)statusBarFrameChanged { [self.view setNeedsLayout]; }
 
+#if TP_IS_TEST_BUILD
+- (void)expireTrashOnForeground:(NSNotification *)note { TPMusicTrashExpireOnForeground(); }
+#endif
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    #if TP_IS_TEST_BUILD
+    [nc addObserver:self selector:@selector(expireTrashOnForeground:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    TPMusicTrashExpireOnForeground();
+#endif
     [nc addObserver:self selector:@selector(statusBarFrameChanged) name:UIApplicationDidChangeStatusBarFrameNotification object:nil];
     [nc addObserver:self selector:@selector(trackChanged) name:TPPlayerTrackChangedNotification object:nil];
     [nc addObserver:self selector:@selector(stateChanged) name:TPPlayerStateChangedNotification object:nil];
@@ -354,6 +363,17 @@ static const CGFloat kMiniH = 58;
 
 - (void)showNowPlaying {
     if (nowPlayingVisible || ![[TPPlayer shared] currentTrack]) return;
+    // P3-R2 BUG-01: if the volume-slider setting changed in Settings since
+    // the controller was built, rebuild it BEFORE its view enters the
+    // hierarchy. Reuse the existing hide/release/rebuild path (same pattern
+    // as updateInsets / themeChanged): never swap self.view inside willShow
+    // after addSubview, which left the old view mounted and a stale frame.
+    if (nowPlaying && nowPlaying.volumeSliderOn != [TPNowPlayingController volumeSliderEnabled]) {
+        [nowPlaying.view removeFromSuperview];
+        [nowPlaying didHide];
+        [nowPlaying release];
+        nowPlaying = [self newNowPlaying];
+    }
     if (!nowPlaying) {
         nowPlaying = [self newNowPlaying];
     }

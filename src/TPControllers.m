@@ -6,9 +6,12 @@
 #import "TPDeezer.h"
 #import "TPLyrics.h"
 #import "TPPlayer.h"
+#import "TPFavorites.h"
+#import "TPMusicTrash.h"
 #import "TPTheme.h"
 #import "TPHistory.h"
 #import "TPEqualizer.h"
+#import "TPNowPlaying.h"     // P3-R3: Show Volume Slider setting reads the shared key
 #import <QuartzCore/QuartzCore.h>
 
 #pragma mark - helpers
@@ -231,12 +234,832 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
 
 #pragma mark - Songs
 
+#if TP_IS_TEST_BUILD
+static UIButton *TPFavoritesButton(CGRect frame, NSString *title, id target, SEL action) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = frame;
+    button.titleLabel.font = [TPTheme boldFont:16];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:[TPTheme accent] forState:UIControlStateNormal];
+    [button setTitleColor:[TPTheme ink50] forState:UIControlStateDisabled];
+    [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+@interface TPFavoritesController : TPBaseController {
+    NSArray *favoriteTracks;
+    UIButton *playAllButton;
+    UIButton *shuffleAllButton;
+    UIButton *editFavoritesButton;
+    BOOL removingFavorites;
+    NSDictionary *playlist;
+}
+- (void)updateFavoriteControls;
+- (id)initWithPlaylist:(NSDictionary *)record;
+@end
+
+@implementation TPFavoritesController
+- (id)initWithPlaylist:(NSDictionary *)record {
+    if ((self = [super init])) playlist = [record copy];
+    return self;
+}
+- (NSString *)screenTitle { return playlist ? [playlist objectForKey:@"name"] : @"Favorites"; }
+
+- (void)loadView {
+    [super loadView];
+    CGRect bounds = self.view.bounds;
+    CGFloat width = bounds.size.width;
+    table.frame = CGRectMake(0, 44, width, bounds.size.height - 44);
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:width backTitle:(playlist ? @"Playlists" : @"Songs")];
+    bar.titleLabel.text = [self screenTitle];
+    [bar.backButton addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
+    editFavoritesButton = TPFavoritesButton(CGRectMake(width - 64, 0, 60, 44), @"Edit", self, @selector(toggleFavoriteRemoval));
+    editFavoritesButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    editFavoritesButton.hidden = playlist != nil;
+    [bar addSubview:editFavoritesButton];
+    [self.view addSubview:bar];
+    [bar release];
+
+    UIView *controls = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 48)];
+    controls.backgroundColor = [TPTheme background];
+    playAllButton = TPFavoritesButton(CGRectMake(0, 2, width / 2, 44), @"Play All", self, @selector(playAllFavorites));
+    shuffleAllButton = TPFavoritesButton(CGRectMake(width / 2, 2, width / 2, 44), @"Shuffle", self, @selector(shuffleFavorites));
+    [controls addSubview:playAllButton];
+    [controls addSubview:shuffleAllButton];
+    table.tableHeaderView = controls;
+    [controls release];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(favoritesChanged:)
+        name:TPFavoritesDidChangeNotification object:nil];
+}
+
+- (void)viewDidUnload {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [favoriteTracks release];
+    favoriteTracks = nil;
+    playAllButton = nil;
+    shuffleAllButton = nil;
+    editFavoritesButton = nil;
+    removingFavorites = NO;
+    table = nil;
+    emptyView = nil;
+    [super viewDidUnload];
+}
+
+- (void)dealloc {
+    [favoriteTracks release];
+    [playlist release];
+    [super dealloc];
+}
+
+- (void)goBack { [self.navigationController popViewControllerAnimated:YES]; }
+- (void)favoritesChanged:(NSNotification *)note { [self libraryChanged]; }
+
+- (void)libraryChanged {
+    NSArray *resolved = [(playlist ? TPUserPlaylistTracks(playlist) : TPFavoriteTracks()) retain];
+    [favoriteTracks release];
+    favoriteTracks = resolved;
+    [self updateFavoriteControls];
+    [super libraryChanged];
+}
+
+- (void)updateFavoriteControls {
+    BOOL hasFavorites = [favoriteTracks count] > 0;
+    if (!hasFavorites) removingFavorites = NO;
+    [editFavoritesButton setTitle:(removingFavorites ? @"Done" : @"Edit") forState:UIControlStateNormal];
+    editFavoritesButton.enabled = hasFavorites;
+    playAllButton.enabled = hasFavorites && !removingFavorites;
+    shuffleAllButton.enabled = hasFavorites && !removingFavorites;
+    [playAllButton setTitle:(removingFavorites ? @"Tap to unfavorite" : @"Play All") forState:UIControlStateNormal];
+    shuffleAllButton.hidden = removingFavorites;
+}
+
+- (void)toggleFavoriteRemoval {
+    removingFavorites = !removingFavorites;
+    [self updateFavoriteControls];
+    [table reloadData];
+}
+
+- (BOOL)isEmpty { return [favoriteTracks count] == 0; }
+
+- (void)updateEmptyState {
+    emptyView.hidden = ![self isEmpty];
+    if (emptyView.hidden) return;
+    CGFloat top = CGRectGetMinY(table.frame) + table.tableHeaderView.frame.size.height + 8;
+    CGRect bounds = self.view.bounds;
+    emptyView.frame = CGRectMake(0, top, bounds.size.width, MAX(0, bounds.size.height - top));
+    [emptyView setProgress:-1];
+    [emptyView setHeadline:(playlist ? @"No Available Songs" : @"No Favorites")
+                      body:(playlist ? @"Songs moved to Trash are skipped until restored." : @"Tap the heart in Now Playing to add a song.")];
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    return [favoriteTracks count];
+}
+
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 56; }
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"favorite");
+    TPTrack *track = [favoriteTracks objectAtIndex:ip.row];
+    BOOL playing = [track.path isEqualToString:[[[TPPlayer shared] currentTrack] path]];
+    cell.rowView.titleColor = nil;
+    [cell.rowView configureTitle:track.title
+                        subtitle:[NSString stringWithFormat:@"%@ — %@", track.artist, track.album]
+                           right:(removingFavorites ? @"Remove" : (track.duration > 0 ? TPFormatTime(track.duration) : nil))
+                            left:nil album:track.albumRef showArt:YES circle:NO artSize:44 playing:playing disclosure:NO];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if ((NSUInteger)ip.row >= [favoriteTracks count]) return;
+    if (removingFavorites) {
+        // Notification reloads this list synchronously, so hold the path separately.
+        NSString *path = [[(TPTrack *)[favoriteTracks objectAtIndex:ip.row] path] copy];
+        if (TPFavoriteContainsPath(path)) TPFavoriteTogglePath(path);
+        [path release];
+        return;
+    }
+    [[TPPlayer shared] playSelectedTrackIn:favoriteTracks atIndex:(int)ip.row];
+}
+
+- (void)playAllFavorites { [[TPPlayer shared] playTracks:favoriteTracks startIndex:0]; }
+- (void)shuffleFavorites { [[TPPlayer shared] playTracksShuffled:favoriteTracks]; }
+@end
+
+@interface TPRecentSongsController : TPBaseController {
+    NSArray *historyRows;
+    NSDateFormatter *historyTime;
+}
+@end
+
+@implementation TPRecentSongsController
+- (NSString *)screenTitle { return @"History"; }
+- (void)loadView {
+    [super loadView];
+    CGRect b = self.view.bounds;
+    table.frame = CGRectMake(0, 44, b.size.width, MAX(0, b.size.height - 44));
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:b.size.width backTitle:@"Songs"];
+    bar.titleLabel.text = @"History";
+    [bar.backButton addTarget:self action:@selector(closeHistory) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:bar];
+    [bar release];
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(historyChanged:)
+        name:TPRecentTracksDidChangeNotification object:nil];
+}
+- (void)viewDidUnload {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    table = nil; emptyView = nil;
+    [super viewDidUnload];
+}
+- (void)dealloc { [historyRows release]; [historyTime release]; [super dealloc]; }
+- (void)closeHistory { [self.navigationController popViewControllerAnimated:YES]; }
+- (void)historyChanged:(NSNotification *)note { [self libraryChanged]; }
+- (void)libraryChanged {
+    NSMutableArray *shown = [NSMutableArray arrayWithCapacity:100];
+    TPLibrary *lib = [TPLibrary shared];
+    for (NSDictionary *entry in [[TPHistory shared] recentTrackEvents]) {
+        if (![lib trackForPath:[entry objectForKey:@"path"]]) continue;
+        [shown addObject:entry];
+    }
+    [historyRows release]; historyRows = [shown copy];
+    [super libraryChanged];
+}
+- (BOOL)isEmpty { return [historyRows count] == 0; }
+- (void)updateEmptyState {
+    [super updateEmptyState];
+    if ([self isEmpty]) [emptyView setHeadline:@"No Listening History" body:@"Songs played from this version will appear here."];
+}
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return [historyRows count]; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 56; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"recent-song");
+    NSDictionary *event = [historyRows objectAtIndex:(NSUInteger)ip.row];
+    TPTrack *track = [[TPLibrary shared] trackForPath:[event objectForKey:@"path"]];
+    if (!historyTime) { historyTime = [[NSDateFormatter alloc] init]; historyTime.dateFormat = @"MM-dd HH:mm"; }
+    double epoch = [[event objectForKey:@"when"] doubleValue];
+    NSString *when = epoch >= 1735689600 ? [historyTime stringFromDate:[NSDate dateWithTimeIntervalSince1970:epoch]] : nil;
+    NSString *artist = track.artist ?: @"";
+    NSString *subtitle = when ? [NSString stringWithFormat:@"%@ · %@", artist, when] : artist;
+    [cell.rowView configureTitle:(track.title ?: @"Unavailable") subtitle:subtitle
+                           right:nil left:nil album:track.albumRef showArt:YES circle:NO artSize:44
+                         playing:[track.path isEqualToString:[[[TPPlayer shared] currentTrack] path]] disclosure:NO];
+    return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:NO];
+    if ((NSUInteger)ip.row >= [historyRows count]) return;
+    TPTrack *track = [[TPLibrary shared] trackForPath:[[historyRows objectAtIndex:(NSUInteger)ip.row] objectForKey:@"path"]];
+    if (track) [[TPPlayer shared] playTracks:[NSArray arrayWithObject:track] startIndex:0];
+}
+@end
+
+@interface TPUserPlaylistsController : TPBaseController <UIAlertViewDelegate> {
+    NSArray *playlists;
+    NSDictionary *pendingList;
+}
+@end
+
+@implementation TPUserPlaylistsController
+- (NSString *)screenTitle { return @"Playlists"; }
+- (void)loadView {
+    [super loadView];
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdPlaylist:)];
+    hold.minimumPressDuration = 0.5;
+    [table addGestureRecognizer:hold]; [hold release];
+    CGRect b = self.view.bounds;
+    table.frame = CGRectMake(0, 44, b.size.width, MAX(0, b.size.height - 44));
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:b.size.width backTitle:@"Songs"];
+    bar.titleLabel.text = @"Playlists";
+    [bar.backButton addTarget:self action:@selector(closePlaylists) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:bar];
+    [bar release];
+}
+- (void)closePlaylists { [self.navigationController popViewControllerAnimated:YES]; }
+- (void)dealloc { [playlists release]; [pendingList release]; [super dealloc]; }
+- (void)viewWillAppear:(BOOL)animated { [self libraryChanged]; [super viewWillAppear:animated]; }
+- (void)libraryChanged {
+    NSArray *current = [[TPUserPlaylists() arrayByAddingObjectsFromArray:TPImportPlaylists()] retain];
+    [playlists release]; playlists = current;
+    [super libraryChanged];
+}
+- (BOOL)isEmpty { return [playlists count] == 0; }
+- (void)updateEmptyState {
+    [super updateEmptyState];
+    if ([self isEmpty]) [emptyView setHeadline:@"No Playlists" body:@"Select songs and choose Create Playlist."];
+}
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return [playlists count]; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 56; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"local-playlist");
+    NSDictionary *list = [playlists objectAtIndex:(NSUInteger)ip.row];
+    [cell.rowView configureTitle:[list objectForKey:@"name"]
+        subtitle:[NSString stringWithFormat:@"%lu songs%@", (unsigned long)[[list objectForKey:@"paths"] count],
+                  [list objectForKey:@"importKeys"] ? @" · Estimated import" : @""]
+        right:nil left:nil album:nil showArt:NO circle:NO artSize:0 playing:NO disclosure:YES];
+    return cell;
+}
+- (void)holdPlaylist:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan || pendingList) return;
+    NSIndexPath *ip = [table indexPathForRowAtPoint:[hold locationInView:table]];
+    if (!ip || (NSUInteger)ip.row >= [playlists count]) return;
+    pendingList = [[playlists objectAtIndex:(NSUInteger)ip.row] retain];
+    NSString *body = [NSString stringWithFormat:@"%@\n\nThis removes the playlist only, not its songs.", [pendingList objectForKey:@"name"]];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Delete Playlist?" message:body delegate:self
+        cancelButtonTitle:@"Cancel" otherButtonTitles:@"Delete Playlist", nil];
+    [alert show]; [alert release];
+}
+- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)index {
+    NSDictionary *list = [[pendingList retain] autorelease];
+    [pendingList release]; pendingList = nil;
+    if (index != 1 || !list) return;
+    if (!TPDeleteUserPlaylist(list)) {
+        UIAlertView *failure = [[UIAlertView alloc] initWithTitle:@"Could Not Save Playlist Change" message:nil
+            delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+        [failure show]; [failure release];
+    }
+    [self libraryChanged];
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:NO];
+    if ((NSUInteger)ip.row >= [playlists count]) return;
+    TPFavoritesController *vc = [[TPFavoritesController alloc] initWithPlaylist:[playlists objectAtIndex:(NSUInteger)ip.row]];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+@end
+#endif
+
+#if TP_IS_TEST_BUILD
+static void TPMusicTrashNotice(NSString *title, NSString *message) {
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title message:message
+        delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil];
+    [alert show];
+    [alert release];
+}
+
+@interface TPMusicTrashController : TPBaseController <UIAlertViewDelegate> {
+    NSArray *trashRows;
+    NSString *pendingRestore;
+    NSDictionary *pendingDeletion;
+    NSArray *clearSnapshots;
+    NSUInteger clearTotal, clearAt, clearRemoved;
+    BOOL clearingTrash, restoringAll;
+}
+- (void)clearNextBatch;
+- (void)confirmTrashBatch:(BOOL)restore;
+@end
+
+@implementation TPMusicTrashController
+- (NSString *)screenTitle { return @"Trash"; }
+- (void)loadView {
+    [super loadView];
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdTrashEntry:)];
+    hold.minimumPressDuration = 0.5;
+    [table addGestureRecognizer:hold];
+    [hold release];
+    CGRect bounds = self.view.bounds;
+    table.frame = CGRectMake(0, 44, bounds.size.width, bounds.size.height - 44);
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:bounds.size.width backTitle:@"Settings"];
+    bar.titleLabel.text = @"Trash";
+    UIView *options = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, 88)] autorelease];
+    UIButton *retention = TPFavoritesButton(CGRectMake(0, 0, bounds.size.width, 44), @"Auto-delete", self, @selector(chooseRetention));
+    retention.tag = 151;
+    [options addSubview:retention];
+    CGFloat half = bounds.size.width / 2;
+    UIButton *restore = TPFavoritesButton(CGRectMake(0, 44, half, 44), @"Restore All", self, @selector(confirmRestoreAll));
+    restore.tag = 156;
+    [options addSubview:restore];
+    UIButton *clear = TPFavoritesButton(CGRectMake(half, 44, half, 44), @"Empty Trash", self, @selector(confirmClearTrash));
+    clear.tag = 154;
+    [options addSubview:clear];
+    table.tableHeaderView = options;
+    [bar.backButton addTarget:self action:@selector(closeTrash) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:bar];
+    [bar release];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [self libraryChanged];
+    [super viewWillAppear:animated];
+}
+- (void)viewDidUnload {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    table = nil;
+    emptyView = nil;
+    [super viewDidUnload];
+}
+- (void)dealloc {
+    [trashRows release];
+    [pendingRestore release];
+    [pendingDeletion release];
+    [clearSnapshots release];
+    [super dealloc];
+}
+- (void)closeTrash { if (!clearingTrash) [self.navigationController popViewControllerAnimated:YES]; }
+- (void)libraryChanged {
+    NSArray *entries = [TPMusicTrashEntries() retain];
+    [trashRows release];
+    trashRows = entries;
+    UIButton *retention = (UIButton *)[table.tableHeaderView viewWithTag:151];
+    [retention setTitle:[NSString stringWithFormat:@"Auto-delete: %@", TPMusicTrashRetentionLabel()] forState:UIControlStateNormal];
+    retention.enabled = !clearingTrash;
+    UIButton *clear = (UIButton *)[table.tableHeaderView viewWithTag:154];
+    clear.enabled = !clearingTrash && [trashRows count] > 0;
+    [clear setTitle:(clearingTrash && !restoringAll ? @"Emptying…" : @"Empty Trash") forState:UIControlStateNormal];
+    UIButton *restore = (UIButton *)[table.tableHeaderView viewWithTag:156];
+    restore.enabled = !clearingTrash && [trashRows count] > 0;
+    [restore setTitle:(clearingTrash && restoringAll ? @"Restoring…" : @"Restore All") forState:UIControlStateNormal];
+    [super libraryChanged];
+}
+- (BOOL)isEmpty { return [trashRows count] == 0; }
+- (void)updateEmptyState {
+    emptyView.hidden = ![self isEmpty];
+    if (!emptyView.hidden) {
+        CGRect b = self.view.bounds;
+        CGFloat top = CGRectGetMinY(table.frame) + table.tableHeaderView.frame.size.height + 8;
+        emptyView.frame = CGRectMake(0, top, b.size.width, MAX(0, b.size.height - top));
+        [emptyView setProgress:-1];
+        [emptyView setHeadline:@"Trash is Empty" body:@"In Songs, hold a song or use Select to move it to Trash."];
+    }
+}
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section { return [trashRows count]; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 52; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    NSString *relative = [trashRows objectAtIndex:(NSUInteger)ip.row];
+    NSString *folder = [relative stringByDeletingLastPathComponent];
+    TPListCell *cell = TPDequeueListCell(tv, @"music-trash");
+    [cell.rowView configureTitle:[relative lastPathComponent] subtitle:[folder length] ? folder : @"Music"
+                           right:@"Restore" left:nil album:nil showArt:NO circle:NO artSize:0
+                         playing:NO disclosure:NO];
+    return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (clearingTrash || clearSnapshots || (NSUInteger)ip.row >= [trashRows count]) return;
+    [pendingRestore release];
+    pendingRestore = [[trashRows objectAtIndex:(NSUInteger)ip.row] copy];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Restore Song?" message:pendingRestore
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Restore", nil];
+    [alert show]; [alert release];
+}
+- (void)holdTrashEntry:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan || pendingDeletion || pendingRestore || clearSnapshots) return;
+    NSIndexPath *ip = [table indexPathForRowAtPoint:[hold locationInView:table]];
+    if (!ip || (NSUInteger)ip.row >= [trashRows count]) return;
+    NSString *relative = [trashRows objectAtIndex:(NSUInteger)ip.row];
+    pendingDeletion = [TPMusicTrashDeletionSnapshot(relative) retain];
+    if (!pendingDeletion) {
+        TPMusicTrashNotice(@"Could Not Verify Song", @"No file was deleted. The Trash item may have changed or there may be a matching file in Music.");
+        [self libraryChanged];
+        return;
+    }
+    NSString *body = [NSString stringWithFormat:@"%@\n\nThis cannot be undone.", relative];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Delete Permanently?" message:body
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Delete Permanently", nil];
+    alert.tag = 153;
+    [alert show]; [alert release];
+}
+- (void)confirmClearTrash { [self confirmTrashBatch:NO]; }
+- (void)confirmRestoreAll { [self confirmTrashBatch:YES]; }
+- (void)confirmTrashBatch:(BOOL)restore {
+    if (clearSnapshots || pendingRestore || pendingDeletion || ![trashRows count]) return;
+    NSMutableArray *snapshots = [NSMutableArray arrayWithCapacity:[trashRows count]];
+    for (NSString *relative in trashRows) {
+        NSDictionary *snapshot = TPMusicTrashDeletionSnapshot(relative);
+        if (snapshot) [snapshots addObject:snapshot];
+    }
+    if (![snapshots count]) {
+        TPMusicTrashNotice(@"Could Not Verify Trash", @"No items could be safely verified. Nothing was permanently deleted.");
+        return;
+    }
+    restoringAll = restore;
+    clearTotal = [trashRows count];
+    clearSnapshots = [snapshots copy];
+    NSUInteger excluded = clearTotal - [clearSnapshots count];
+    NSString *format = restore ? @"Restore %lu item(s) to Music? Existing files will not be overwritten." :
+        @"Permanently delete %lu item(s) from Trash? This cannot be undone.";
+    NSString *message = [NSString stringWithFormat:format, (unsigned long)[clearSnapshots count]];
+    if (excluded) message = [message stringByAppendingFormat:@" %lu unverified item(s) will be kept.", (unsigned long)excluded];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:(restore ? @"Restore All?" : @"Empty Trash?") message:message
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:(restore ? @"Restore All" : @"Empty Trash"), nil];
+    alert.tag = 155;
+    [alert show]; [alert release];
+}
+- (void)clearNextBatch {
+    NSUInteger count = [clearSnapshots count];
+    if (clearAt < count) {
+        NSUInteger n = MIN((NSUInteger)(restoringAll ? 1 : 12), count - clearAt);
+        NSArray *batch = [clearSnapshots subarrayWithRange:NSMakeRange(clearAt, n)];
+        clearRemoved += restoringAll ? TPMusicTrashRestoreBatchConfirmed(batch) : TPMusicTrashDeleteBatchConfirmed(batch);
+        clearAt += n;
+        [self performSelector:@selector(clearNextBatch) withObject:nil afterDelay:0.02];
+        return;
+    }
+    [clearSnapshots release];
+    clearSnapshots = nil;
+    clearingTrash = NO;
+    BOOL restored = restoringAll;
+    restoringAll = NO;
+    if (restored && clearRemoved) [[TPLibrary shared] rescan];
+    [self libraryChanged];
+    if ([self isViewLoaded] && self.view.window) {
+        NSString *result = [NSString stringWithFormat:@"%@ %lu of %lu item(s).", restored ? @"Restored" : @"Deleted",
+            (unsigned long)clearRemoved, (unsigned long)clearTotal];
+        if (clearRemoved < clearTotal) result = [result stringByAppendingString:@" Conflicting, unavailable or changed items were kept in Trash."];
+        TPMusicTrashNotice(@"Trash Result", result);
+    }
+}
+- (void)chooseRetention {
+    if (clearingTrash || clearSnapshots) return;
+    NSDateFormatter *date = [[[NSDateFormatter alloc] init] autorelease];
+    date.dateStyle = NSDateFormatterMediumStyle;
+    date.timeStyle = NSDateFormatterShortStyle;
+    NSString *body = [NSString stringWithFormat:@"Device time: %@. Confirm it is correct before enabling automatic deletion. Changes apply to future moves; Never pauses all automatic cleanup.",
+                      [date stringFromDate:[NSDate date]]];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Keep Trash For…" message:body delegate:self
+        cancelButtonTitle:@"Cancel" otherButtonTitles:@"Never", @"3 days", @"7 days", @"14 days", @"30 days", nil];
+    alert.tag = 152;
+    [alert show]; [alert release];
+}
+- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)index {
+    if (alert.tag == 155) {
+        if (index != 1 || ![clearSnapshots count]) {
+            [clearSnapshots release];
+            clearSnapshots = nil;
+            return;
+        }
+        clearAt = clearRemoved = 0;
+        clearingTrash = YES;
+        [self libraryChanged];
+        [self performSelector:@selector(clearNextBatch) withObject:nil afterDelay:0.02];
+        return;
+    }
+    if (alert.tag == 153) {
+        NSDictionary *snapshot = [[pendingDeletion retain] autorelease];
+        [pendingDeletion release];
+        pendingDeletion = nil;
+        if (index != 1 || !snapshot) return;
+        NSString *error = TPMusicTrashDeleteConfirmed([snapshot objectForKey:@"path"], snapshot);
+        if (error) TPMusicTrashNotice(@"Could Not Delete Song", error);
+        [self libraryChanged];
+        return;
+    }
+    if (alert.tag == 152) {
+        const NSInteger days[] = {0, 0, 3, 7, 14, 30};
+        if (index > 0 && index < 6) {
+            TPMusicTrashSetRetentionDays(days[index]);
+            [self libraryChanged];
+        }
+        return;
+    }
+    NSString *relative = [[pendingRestore retain] autorelease];
+    [pendingRestore release];
+    pendingRestore = nil;
+    if (index != 1 || !relative) return;
+    NSString *error = TPMusicTrashTransfer(relative, YES);
+    if (error) TPMusicTrashNotice(@"Could Not Restore", error);
+    [self libraryChanged];
+}
+@end
+#endif
+
+#if TP_IS_TEST_BUILD
+@interface TPPlaylistNameController : UIViewController <UITextFieldDelegate> {
+    NSArray *chosenTracks;
+    UITextField *nameField;
+}
+- (id)initWithTracks:(NSArray *)tracks;
+@end
+
+@implementation TPPlaylistNameController
+- (id)initWithTracks:(NSArray *)tracks {
+    if ((self = [super init])) chosenTracks = [tracks copy];
+    return self;
+}
+- (void)dealloc { [chosenTracks release]; [super dealloc]; }
+- (void)loadView {
+    UIView *v = [[UIView alloc] initWithFrame:[[UIScreen mainScreen] applicationFrame]];
+    v.backgroundColor = [TPTheme background];
+    self.view = v;
+    CGFloat w = v.bounds.size.width;
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:@"Back"];
+    bar.titleLabel.text = @"New Playlist";
+    UIButton *back = bar.backButton;
+    [back addTarget:self action:@selector(cancelName) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:bar]; [bar release];
+    nameField = [[[UITextField alloc] initWithFrame:CGRectMake(14, 57, w-28, 40)] autorelease];
+    nameField.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    nameField.borderStyle = UITextBorderStyleRoundedRect;
+    nameField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+    nameField.returnKeyType = UIReturnKeyDone;
+    nameField.placeholder = @"Playlist name";
+    nameField.delegate = self;
+    [v addSubview:nameField];
+    UIButton *save = TPFavoritesButton(CGRectMake(14, 101, w-28, 44), @"Create Playlist", self, @selector(savePlaylist));
+    save.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:save];
+    [v release];
+}
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [nameField becomeFirstResponder]; }
+- (void)cancelName { [nameField resignFirstResponder]; [self.navigationController popViewControllerAnimated:YES]; }
+- (BOOL)textFieldShouldReturn:(UITextField *)field { [self savePlaylist]; return NO; }
+- (void)savePlaylist {
+    NSString *failure = TPCreateUserPlaylist(nameField.text, chosenTracks);
+    if (failure) { TPMusicTrashNotice(@"Could Not Create Playlist", failure); return; }
+    [self cancelName];
+    TPMusicTrashNotice(@"Playlist Created", @"Open Songs → Playlists to play it.");
+}
+@end
+
+@interface TPTrashSelectionController : TPBaseController <UIAlertViewDelegate, TPIndexBarDelegate> {
+    NSArray *selectable, *groups, *alphabet, *work;
+    NSMutableSet *selectedPaths;
+    NSMutableDictionary *selectionHeaders;
+    UIButton *applyButton, *goBackButton;
+    NSUInteger cursor, moved;
+    NSString *firstError;
+    NSMutableSet *movedPaths;
+    BOOL albumScope, didMove;
+}
+- (id)initWithTracks:(NSArray *)tracks forAlbum:(BOOL)fromAlbum;
+@end
+
+@implementation TPTrashSelectionController
+- (id)initWithTracks:(NSArray *)tracks forAlbum:(BOOL)fromAlbum {
+    if ((self = [super init])) {
+        NSMutableArray *eligible = [NSMutableArray array];
+        NSMutableSet *seen = [NSMutableSet set];
+        for (TPTrack *track in tracks) {
+            NSString *path = track.path;
+            if ([path length] && ![seen containsObject:path]) {
+                [seen addObject:path];
+                [eligible addObject:track];
+            }
+        }
+        selectable = [eligible copy];
+        selectedPaths = [[NSMutableSet alloc] init];
+        selectionHeaders = [[NSMutableDictionary alloc] init];
+        movedPaths = [[NSMutableSet alloc] init];
+        albumScope = fromAlbum;
+        if (!albumScope) {
+            NSArray *l = nil, *g = nil;
+            TPBucket(selectable, @"sortTitle", &l, &g);
+            alphabet = [l retain];
+            groups = [g retain];
+        } else groups = [[NSArray alloc] initWithObjects:selectable, nil];
+    }
+    return self;
+}
+- (void)dealloc {
+    [selectable release]; [groups release]; [alphabet release]; [work release];
+    [selectedPaths release]; [selectionHeaders release]; [firstError release]; [movedPaths release];
+    [super dealloc];
+}
+- (NSString *)screenTitle { return @"Select Songs"; }
+- (BOOL)isEmpty { return ![selectable count]; }
+- (void)loadView {
+    [super loadView];
+    CGRect b = self.view.bounds;
+    CGFloat w = b.size.width, h = b.size.height;
+    table.frame = CGRectMake(0, 44, w, MAX(0, h - 92));
+    TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:@"Back"];
+    bar.titleLabel.text = @"Select Songs";
+    goBackButton = bar.backButton;
+    [goBackButton addTarget:self action:@selector(closeSelection) forControlEvents:UIControlEventTouchUpInside];
+    UIButton *all = TPFavoritesButton(CGRectMake(w - 80, 0, 75, 44), @"Select All", self, @selector(selectAllSongs));
+    all.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    all.titleLabel.font = [TPTheme boldFont:13];
+    [bar addSubview:all]; [self.view addSubview:bar]; [bar release];
+    applyButton = TPFavoritesButton(CGRectMake(0, h - 48, w, 48), @"Actions", self, @selector(chooseSongAction));
+    applyButton.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    applyButton.backgroundColor = [TPTheme background];
+    [self.view addSubview:applyButton];
+    if ([alphabet count] > 1) {
+        TPIndexBar *ib = [[TPIndexBar alloc] initWithFrame:CGRectMake(w - 20, 48, 20, MAX(0, h - 98))];
+        ib.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
+        ib.letters = alphabet;
+        ib.delegate = self;
+        [self.view addSubview:ib]; [ib release];
+    }
+    [self updateSelectionLabel];
+}
+- (void)viewDidUnload {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    applyButton = nil; goBackButton = nil; table = nil; emptyView = nil;
+    [super viewDidUnload];
+}
+- (void)updateEmptyState {
+    emptyView.hidden = ![self isEmpty];
+    if (!emptyView.hidden) {
+        [emptyView setProgress:-1];
+        [emptyView setHeadline:@"No Songs" body:@"There are no songs to select."];
+    }
+}
+- (void)closeSelection {
+    if (work) return;
+    if (albumScope && didMove) [self.navigationController popToRootViewControllerAnimated:YES];
+    else [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)indexBar:(id)bar didSelectIndex:(int)idx {
+    if (!work && idx >= 0 && (NSUInteger)idx < [groups count] && [[groups objectAtIndex:(NSUInteger)idx] count])
+        [table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:idx]
+                  atScrollPosition:UITableViewScrollPositionTop animated:NO];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return [groups count]; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    return [[groups objectAtIndex:(NSUInteger)section] count];
+}
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return 50; }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)section { return albumScope ? 0 : 28; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)section {
+    return albumScope ? nil : TPHeaderFor(selectionHeaders, [alphabet objectAtIndex:(NSUInteger)section], tv.bounds.size.width);
+}
+- (TPTrack *)selectionTrackAt:(NSIndexPath *)ip {
+    return [[groups objectAtIndex:(NSUInteger)ip.section] objectAtIndex:(NSUInteger)ip.row];
+}
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TPListCell *cell = TPDequeueListCell(tv, @"trash-selection");
+    TPTrack *track = [self selectionTrackAt:ip];
+    BOOL checked = [selectedPaths containsObject:track.path];
+    [cell.rowView configureTitle:track.title subtitle:track.artist right:nil
+                            left:(checked ? @"✓" : @"○") album:nil
+                         showArt:NO circle:NO artSize:0 playing:NO disclosure:NO];
+    return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:NO];
+    if (work) return;
+    NSString *path = [[self selectionTrackAt:ip] path];
+    if ([selectedPaths containsObject:path]) [selectedPaths removeObject:path];
+    else [selectedPaths addObject:path];
+    [tv reloadRowsAtIndexPaths:[NSArray arrayWithObject:ip] withRowAnimation:UITableViewRowAnimationNone];
+    [self updateSelectionLabel];
+}
+- (void)selectAllSongs {
+    if (work) return;
+    if ([selectedPaths count] == [selectable count]) [selectedPaths removeAllObjects];
+    else for (TPTrack *track in selectable) [selectedPaths addObject:track.path];
+    [table reloadData]; [self updateSelectionLabel];
+}
+- (void)updateSelectionLabel {
+    NSString *title = work ? [NSString stringWithFormat:@"Moving %lu of %lu…", (unsigned long)cursor, (unsigned long)[work count]] :
+        [NSString stringWithFormat:@"Actions (%lu)", (unsigned long)[selectedPaths count]];
+    [applyButton setTitle:title forState:UIControlStateNormal];
+    applyButton.enabled = !work && [selectedPaths count] > 0;
+    goBackButton.enabled = !work;
+}
+- (NSArray *)selectedTracksInOrder {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSArray *section in groups)
+        for (TPTrack *track in section)
+            if ([selectedPaths containsObject:track.path]) [result addObject:track];
+    return result;
+}
+- (void)chooseSongAction {
+    if (work || ![selectedPaths count]) return;
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Selected Songs" message:nil delegate:self
+        cancelButtonTitle:@"Cancel" otherButtonTitles:@"Move to Trash", @"Add to Favorites", @"Create Playlist", nil];
+    alert.tag = 161;
+    [alert show]; [alert release];
+}
+- (void)confirmMove {
+    if (work || ![selectedPaths count]) return;
+    NSString *body = [NSString stringWithFormat:@"%lu selected. Songs in use or outside the Cadenza Music folder will be skipped.",
+                      (unsigned long)[selectedPaths count]];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Move Songs to Trash?" message:body
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Move", nil];
+    alert.tag = 162;
+    [alert show]; [alert release];
+}
+- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)i {
+    if (work || i == 0) return;
+    if (alert.tag == 161) {
+        if (i == 1) [self confirmMove];
+        else if (i == 2) {
+            NSUInteger added = TPFavoriteAddTracks([self selectedTracksInOrder]);
+            TPMusicTrashNotice(@"Favorites", added ?
+                [NSString stringWithFormat:@"Added %lu song(s).", (unsigned long)added] : @"Already in Favorites.");
+        } else if (i == 3) {
+            TPPlaylistNameController *vc = [[TPPlaylistNameController alloc] initWithTracks:[self selectedTracksInOrder]];
+            [self.navigationController pushViewController:vc animated:YES];
+            [vc release];
+        }
+        return;
+    }
+    if (alert.tag != 162 || i != 1) return;
+    NSArray *committed = [self selectedTracksInOrder];
+    if (![committed count]) return;
+    work = [committed copy]; cursor = moved = 0;
+    [firstError release]; firstError = nil;
+    [self updateSelectionLabel];
+    [self performSelector:@selector(moveNextSong) withObject:nil afterDelay:0.01];
+}
+- (void)moveNextSong {
+    if (cursor < [work count] && self.view.window && self.navigationController.topViewController == self) {
+        TPTrack *track = [work objectAtIndex:cursor++];
+        NSString *relative = TPMusicTrashRelativePath(track.path);
+        NSString *failure = relative ? TPMusicTrashMove(relative, track.fileSize, track.mtime) :
+            @"Only files in the Cadenza Music folder can be moved.";
+        if (failure) {
+            if (!firstError) firstError = [[NSString alloc] initWithFormat:@"%@: %@", track.title ?: @"Song", failure];
+        } else {
+            moved++;
+            didMove = YES;
+            [movedPaths addObject:track.path];
+            [selectedPaths removeObject:track.path];
+        }
+        [self updateSelectionLabel];
+        [self performSelector:@selector(moveNextSong) withObject:nil afterDelay:0.01];
+        return;
+    }
+    NSUInteger total = [work count];
+    [work release]; work = nil;
+    if (moved) {
+        NSMutableArray *remaining = [NSMutableArray array];
+        for (TPTrack *track in selectable)
+            if (![movedPaths containsObject:track.path])
+                [remaining addObject:track];
+        [selectable release]; selectable = [remaining copy];
+        [groups release]; groups = nil;
+        if (albumScope) groups = [[NSArray alloc] initWithObjects:selectable, nil];
+        else {
+            // Keep the index/group map stable after moves until reopened.
+            // Rebuild all groups, including empty groups, by the original letters.
+            NSMutableArray *s = [NSMutableArray array];
+            for (NSString *letter in alphabet) {
+                NSMutableArray *one = [NSMutableArray array];
+                for (TPTrack *track in selectable) {
+                    unichar ch = TPSectionLetter(track.sortTitle);
+                    if ([letter length] && [letter characterAtIndex:0] == ch) [one addObject:track];
+                }
+                [s addObject:one];
+            }
+            groups = [s copy];
+        }
+        [[TPLibrary shared] rescan];
+    }
+    [table reloadData]; [self updateEmptyState]; [self updateSelectionLabel];
+    if (self.view.window)
+        TPMusicTrashNotice(@"Trash Result", [NSString stringWithFormat:@"Moved %lu of %lu.%@%@",
+            (unsigned long)moved, (unsigned long)total, firstError ? @"\n" : @"", firstError ?: @""]);
+}
+@end
+#endif
+
 @implementation TPSongsController
 
 - (NSString *)screenTitle { return @"Songs"; }
 
 - (void)dealloc {
     [letters release]; [sections release]; [headerCache release];
+    [pendingTrashPath release];
     [super dealloc];
 }
 
@@ -246,7 +1069,11 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     [super loadView];
     CGFloat w = self.view.bounds.size.width;
     headerCache = [[NSMutableDictionary alloc] init];
-    UIView *hv = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 110)];
+    CGFloat height = 110;
+#if TP_IS_TEST_BUILD
+    height += 44;
+#endif
+    UIView *hv = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, height)];
     hv.backgroundColor = [TPTheme background];
     TPTitleHeader *th = [[TPTitleHeader alloc] initWithTitle:@"Songs" width:w];
     header = th;
@@ -260,6 +1087,25 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     [search setTarget:self action:@selector(openSearch)];      // the bar is a button: tap = open the search page
     [hv addSubview:search];
     [search release];
+#if TP_IS_TEST_BUILD
+    CGFloat optionWidth = (w - 24) / 4;
+    UIButton *favorites = TPFavoritesButton(CGRectMake(4, 110, optionWidth, 44), @"Favorites", self, @selector(openFavorites));
+    [hv addSubview:favorites];
+    UIButton *playlists = TPFavoritesButton(CGRectMake(4 + optionWidth, 110, optionWidth, 44), @"Playlists", self, @selector(openPlaylists));
+    [hv addSubview:playlists];
+    UIButton *history = TPFavoritesButton(CGRectMake(4 + 2 * optionWidth, 110, optionWidth, 44), @"History", self, @selector(openRecentHistory));
+    [hv addSubview:history];
+    UIButton *select = TPFavoritesButton(CGRectMake(4 + 3 * optionWidth, 110, optionWidth, 44), @"Select", self, @selector(openTrashSelection));
+    for (UIButton *button in [NSArray arrayWithObjects:favorites, playlists, history, select, nil])
+        button.titleLabel.font = [TPTheme boldFont:14];
+    select.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [hv addSubview:select];
+    UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdSong:)];
+    hold.minimumPressDuration = 0.55;
+    hold.cancelsTouchesInView = YES;
+    [table addGestureRecognizer:hold];
+    [hold release];
+#endif
     table.tableHeaderView = hv;
     [hv release];
 
@@ -289,6 +1135,30 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     ib.hidden = ([letters count] < 2);
     [super libraryChanged];
 }
+
+#if TP_IS_TEST_BUILD
+- (void)openTrashSelection {
+    TPTrashSelectionController *vc = [[TPTrashSelectionController alloc] initWithTracks:[TPLibrary shared].tracks forAlbum:NO];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+
+- (void)openRecentHistory {
+    TPRecentSongsController *vc = [[TPRecentSongsController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+- (void)openPlaylists {
+    TPUserPlaylistsController *vc = [[TPUserPlaylistsController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+- (void)openFavorites {
+    TPFavoritesController *vc = [[TPFavoritesController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+#endif
 
 - (void)shuffleAll {
     [[TPPlayer shared] playTracksShuffled:[TPLibrary shared].tracks];
@@ -325,9 +1195,43 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
     NSArray *list = [TPLibrary shared].tracks;
     NSUInteger found = [list indexOfObjectIdenticalTo:t];       // NSNotFound is not an int on 64-bit
     int idx = found == NSNotFound ? 0 : (int)found;
-    [[TPPlayer shared] playTracks:list startIndex:idx];
+    [[TPPlayer shared] playSelectedTrackIn:list atIndex:idx];
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
+#if TP_IS_TEST_BUILD
+- (NSString *)relativeTrashPathAtIndex:(NSIndexPath *)ip {
+    if ((NSUInteger)ip.section >= [sections count] ||
+        (NSUInteger)ip.row >= [[sections objectAtIndex:(NSUInteger)ip.section] count]) return nil;
+    return TPMusicTrashRelativePath([[self trackAtIndexPath:ip] path]);
+}
+- (void)holdSong:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *ip = [table indexPathForRowAtPoint:[hold locationInView:table]];
+    if (!ip) return;
+    NSString *relative = [self relativeTrashPathAtIndex:ip];
+    if (!relative) return;
+    TPTrack *track = [self trackAtIndexPath:ip];
+    [pendingTrashPath release];
+    pendingTrashPath = [relative copy];
+    pendingTrashBytes = track.fileSize;
+    pendingTrashMtime = track.mtime;
+    NSString *text = [NSString stringWithFormat:@"%@ — %@\n%llu bytes\nYou can restore it from Settings → Trash.",
+        track.title ?: relative, track.artist ?: @"Unknown artist", track.fileSize];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Move to Trash?" message:text
+        delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Move to Trash", nil];
+    [alert show]; [alert release];
+}
+- (void)alertView:(UIAlertView *)alert didDismissWithButtonIndex:(NSInteger)index {
+    NSString *relative = [[pendingTrashPath retain] autorelease];
+    [pendingTrashPath release];
+    pendingTrashPath = nil;
+    if (index != 1 || !relative) return;
+    NSString *error = TPMusicTrashMove(relative, pendingTrashBytes, pendingTrashMtime);
+    if (error) TPMusicTrashNotice(@"Could Not Move Song", error);
+    else [[TPLibrary shared] rescan];
+}
+#endif
+
 @end
 
 #pragma mark - Albums
@@ -1322,7 +2226,7 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     } else if (k == TPKindAlbum) {
         TPPushAlbum(self, [hits objectAtIndex:ip.row], @"Search");
     } else {
-        [[TPPlayer shared] playTracks:hits startIndex:(int)ip.row];       // the songs found, from the one tapped
+        [[TPPlayer shared] playSelectedTrackIn:hits atIndex:(int)ip.row];       // the songs found, from the one tapped
     }
 }
 @end
@@ -1379,6 +2283,11 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [bar.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
     [v addSubview:bar];
     topBar = bar;
+#if TP_IS_TEST_BUILD
+    UIButton *trash = TPFavoritesButton(CGRectMake(w - 72, 0, 64, 44), @"Trash", self, @selector(openAlbumTrash));
+    trash.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [bar addSubview:trash];
+#endif
     [bar release];
 
     table = [[TPTouchTableView alloc] initWithFrame:CGRectMake(0, 44, w, f.size.height - 44) style:UITableViewStylePlain];
@@ -1488,9 +2397,17 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     TPTrack *t = [self trackAtIndexPath:ip];
     NSUInteger found = [album.tracks indexOfObjectIdenticalTo:t];
     int idx = found == NSNotFound ? 0 : (int)found;
-    [[TPPlayer shared] playTracks:album.tracks startIndex:idx];
+    [[TPPlayer shared] playSelectedTrackIn:album.tracks atIndex:idx];
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
+#if TP_IS_TEST_BUILD
+- (void)openAlbumTrash {
+    TPTrashSelectionController *vc = [[TPTrashSelectionController alloc] initWithTracks:album.tracks forAlbum:YES];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc release];
+}
+#endif
+
 @end
 
 #pragma mark - Artist detail
@@ -2017,10 +2934,10 @@ static const int kPrefetchMax = 24;                // albums whose covers are lo
     [tv deselectRowAtIndexPath:ip animated:YES];
     if (page == 0) {
         NSInteger k = [self homeKindAt:ip.row];
-        if (k == kHomeSong) [[TPPlayer shared] playTracks:topTracks startIndex:[self homeIndexAt:ip.row]];
+        if (k == kHomeSong) [[TPPlayer shared] playSelectedTrackIn:topTracks atIndex:[self homeIndexAt:ip.row]];
         else if (k == kHomeMore) [self seeAllSongs];
     } else if (page == 1 && ip.row > 0) {
-        [[TPPlayer shared] playTracks:[self songs] startIndex:(int)ip.row - 1];
+        [[TPPlayer shared] playSelectedTrackIn:[self songs] atIndex:(int)ip.row - 1];
     } else if (page == 2 && !albumsGrid) {
         TPPushAlbum(self, [artist.albums objectAtIndex:ip.row], artist.name);
     }
@@ -2261,13 +3178,22 @@ static NSString *TPSizeString(unsigned long long b) {
                                                   : @"Scanning…") : @"Up to date"]];
         if (lib.scanning) [rows addObject:[self row:@"progress" title:@"" sub:nil right:nil]];
         [rows addObject:[self row:@"action" title:@"Rescan Library" sub:@"rescan" right:nil]];
+#if TP_IS_TEST_BUILD
+        [rows addObject:[self row:@"push" title:@"Trash" sub:@"musictrash" right:nil]];
+#endif
         [rows addObject:[self row:@"section" title:@"Music Folders" sub:nil right:nil]];
         [rows addObject:[self row:@"action" title:@"Include iTunes Music" sub:@"toggleitunes"
                             right:[TPLibrary iTunesMusicEnabled] ? @"On" : @"Off"]];
         for (NSString *root in [TPLibrary scanRoots])
             [rows addObject:[self row:@"path" title:[root lastPathComponent] sub:root right:nil]];
         [rows addObject:[self row:@"section" title:@"About" sub:nil right:nil]];
-        [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil right:@"1.7.2"]];
+        // P3-R3 BUG-02: read the running app's real version instead of a
+        // stale hardcoded string (test builds inject their own version).
+        NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        if (![version length])
+            version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+        [rows addObject:[self row:@"info" title:@"Cadenza" sub:nil
+                            right:version ? version : @"Unknown"]];
         [rows addObject:[self row:@"info" title:@"Formats" sub:nil right:@"MP3, AAC, ALAC, Opus, FLAC"]];
     } else if (tab == 1) {                             // Playback
         [rows addObject:[self row:@"section" title:@"Sound" sub:nil right:nil]];
@@ -2291,6 +3217,10 @@ static NSString *TPSizeString(unsigned long long b) {
     } else if (tab == 2) {                             // Interface
         [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
         [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];
+        // P3-R3 BUG-01: opt-in on-screen volume slider (default OFF). Uses the
+        // same action On/Off row style as the other toggles, and the key TPNowPlaying reads.
+        [rows addObject:[self row:@"action" title:@"Show Volume Slider" sub:@"togglevolume"
+                            right:[TPNowPlayingController volumeSliderEnabled] ? @"On" : @"Off"]];
         [rows addObject:[self row:@"section" title:@"Artist Page" sub:nil right:nil]];
         [rows addObject:[self row:@"action" title:@"Albums View" sub:@"togglealbums"
                             right:TPBoolSetting(kArtistAlbumsGridKey, NO) ? @"Grid" : @"List"]];
@@ -2381,6 +3311,10 @@ static NSString *TPSizeString(unsigned long long b) {
     NSDictionary *r = [rows objectAtIndex:ip.row];
     if ([[r objectForKey:@"type"] isEqualToString:@"push"]) {
         UIViewController *pc;
+#if TP_IS_TEST_BUILD
+        if ([[r objectForKey:@"sub"] isEqualToString:@"musictrash"]) pc = [[TPMusicTrashController alloc] init];
+        else
+#endif
         if ([[r objectForKey:@"sub"] isEqualToString:@"eq"]) pc = [[TPEqualizerController alloc] initWithBackTitle:@"Settings"];
         else pc = [[TPThemeController alloc] initWithBackTitle:@"Settings"];
         [self.navigationController pushViewController:pc animated:YES];
@@ -2403,6 +3337,14 @@ static NSString *TPSizeString(unsigned long long b) {
             [[NSUserDefaults standardUserDefaults] setBool:!TPBoolSetting(kArtistShuffleTopKey, YES) forKey:kArtistShuffleTopKey];
         } else if ([a isEqualToString:@"togglealbums"]) {
             [[NSUserDefaults standardUserDefaults] setBool:!TPBoolSetting(kArtistAlbumsGridKey, NO) forKey:kArtistAlbumsGridKey];
+        } else if ([a isEqualToString:@"togglevolume"]) {
+            // P3-R3 BUG-01: save immediately; the existing rebuildRows/reloadData
+            // below refreshes the On/Off text. TPRootController reads this key
+            // before the Now Playing view enters the hierarchy (P3-R2), so the
+            // change is reflected on next entry without a restart.
+            NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+            [ud setBool:![TPNowPlayingController volumeSliderEnabled] forKey:@"TPShowVolumeSlider"];
+            [ud synchronize];
         } else if ([a isEqualToString:@"toggleartists"]) {
             [TPArtistImages setDownloadsEnabled:![TPArtistImages downloadsEnabled]];
         } else if ([a isEqualToString:@"clearartists"]) {

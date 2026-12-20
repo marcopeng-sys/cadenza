@@ -2,6 +2,7 @@
 // Written from scratch so scanning stays cheap on slow hardware: it walks the
 // tag frame by frame with fseek and never reads picture data while scanning.
 #import <Foundation/Foundation.h>
+#include "tp_mp3header.h"
 
 @interface TPID3Info : NSObject {
     NSString *title;

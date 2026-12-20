@@ -11,6 +11,11 @@ typedef struct {
     int track, disc, year;
     int hasPicture;
     double duration;                /* seconds, 0 if unknown */
+    int audioCodec;                 /* 1 = AAC (mp4a), 2 = Apple Lossless (alac), 0 unknown */
+    int sampleRate;                 /* Hz from the audio sample entry, 0 if unknown */
+    int channels;                   /* channelcount from the audio sample entry, 0 if unknown */
+    int bitsPerSample;              /* sample size, 0 if unknown */
+    int aacProfile;                 /* 0 unknown, 1=AAC-LC, 2=HE-AAC, 3=HE-AACv2, 4=ALAC */
     int64_t coverOff, coverLen;     /* where the picture bytes are in the file */
     int64_t lyricsOff, lyricsLen;   /* the (c)lyr text; read on demand with tp_mp4_read_lyrics, never while scanning */
 } TPMp4Info;

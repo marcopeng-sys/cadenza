@@ -1,4 +1,5 @@
 #import "TPLyrics.h"
+#import "TPBuildConfig.h"
 #import "TPArtistImages.h"
 #import "TPDeezer.h"
 #import "TPID3.h"
@@ -526,7 +527,7 @@ static int TPLyricsDownload(NSString *title, NSString *artist, NSString *album, 
         [queue setMaxConcurrentOperationCount:1];
         NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *base = [dirs count] ? [dirs objectAtIndex:0] : NSTemporaryDirectory();
-        dir = [[[base stringByAppendingPathComponent:@"Tempo"] stringByAppendingPathComponent:@"lyrics"] retain];
+        dir = [[[base stringByAppendingPathComponent:@TP_SUPPORT_DIR] stringByAppendingPathComponent:@"lyrics"] retain];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     }
     return self;
