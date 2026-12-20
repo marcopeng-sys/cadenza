@@ -826,9 +826,10 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
     NSUInteger cursor, moved;
     NSString *firstError;
     NSMutableSet *movedPaths;
-    BOOL albumScope, didMove;
+    BOOL albumScope, didMove, confirmSingleAlbumSongOnAppear;
 }
 - (id)initWithTracks:(NSArray *)tracks forAlbum:(BOOL)fromAlbum;
+- (void)prepareSingleAlbumTrash;
 @end
 
 @implementation TPTrashSelectionController
@@ -868,7 +869,8 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
     [super loadView];
     CGRect b = self.view.bounds;
     CGFloat w = b.size.width, h = b.size.height;
-    table.frame = CGRectMake(0, 44, w, MAX(0, h - 92));
+    table.frame = CGRectMake(0, 44, w, MAX(0, h - (albumScope ? 44 : 92)));
+    table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     TPTopBar *bar = [[TPTopBar alloc] initWithWidth:w backTitle:@"Back"];
     bar.titleLabel.text = @"Select Songs";
     goBackButton = bar.backButton;
@@ -876,11 +878,28 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
     UIButton *all = TPFavoritesButton(CGRectMake(w - 80, 0, 75, 44), @"Select All", self, @selector(selectAllSongs));
     all.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     all.titleLabel.font = [TPTheme boldFont:13];
-    [bar addSubview:all]; [self.view addSubview:bar]; [bar release];
-    applyButton = TPFavoritesButton(CGRectMake(0, h - 48, w, 48), @"Actions", self, @selector(chooseSongAction));
-    applyButton.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    applyButton.backgroundColor = [TPTheme background];
-    [self.view addSubview:applyButton];
+    if (albumScope) {
+        goBackButton.frame = CGRectMake(0, 0, 80, 44);
+        bar.titleLabel.frame = CGRectMake(80, 0, MAX(0, w - 182), 44);
+        bar.titleLabel.font = [TPTheme boldFont:14];
+        bar.titleLabel.hidden = NO;
+        applyButton = TPFavoritesButton(CGRectMake(w - 102, 0, 102, 44), @"Actions", self, @selector(chooseSongAction));
+        applyButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        applyButton.titleLabel.font = [TPTheme boldFont:13];
+        [bar addSubview:applyButton];
+        if ([selectable count] > 1) {
+            UIView *selectionHeader = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 44)] autorelease];
+            [selectionHeader addSubview:all];
+            table.tableHeaderView = selectionHeader;
+        }
+    } else {
+        [bar addSubview:all];
+        applyButton = TPFavoritesButton(CGRectMake(0, h - 48, w, 48), @"Actions", self, @selector(chooseSongAction));
+        applyButton.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        applyButton.backgroundColor = [TPTheme background];
+        [self.view addSubview:applyButton];
+    }
+    [self.view addSubview:bar]; [bar release];
     if ([alphabet count] > 1) {
         TPIndexBar *ib = [[TPIndexBar alloc] initWithFrame:CGRectMake(w - 20, 48, 20, MAX(0, h - 98))];
         ib.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleHeight;
@@ -889,6 +908,17 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
         [self.view addSubview:ib]; [ib release];
     }
     [self updateSelectionLabel];
+}
+- (void)prepareSingleAlbumTrash {
+    if (!albumScope || [selectable count] != 1) return;
+    [selectedPaths addObject:[[selectable objectAtIndex:0] path]];
+    confirmSingleAlbumSongOnAppear = YES;
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!confirmSingleAlbumSongOnAppear) return;
+    confirmSingleAlbumSongOnAppear = NO;
+    [self confirmMove];
 }
 - (void)viewDidUnload {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -973,6 +1003,8 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
     if (work || ![selectedPaths count]) return;
     NSString *body = [NSString stringWithFormat:@"%lu selected. Songs in use or outside the Cadenza Music folder will be skipped.",
                       (unsigned long)[selectedPaths count]];
+    if (albumScope && [selectedPaths count] == 1)
+        body = @"Move the selected song to Trash? If it is the current song, playback switches to another song first. You can restore it from Settings → Trash.";
     UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Move Songs to Trash?" message:body
         delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Move", nil];
     alert.tag = 162;
@@ -1005,8 +1037,14 @@ static void TPMusicTrashNotice(NSString *title, NSString *message) {
     if (cursor < [work count] && self.view.window && self.navigationController.topViewController == self) {
         TPTrack *track = [work objectAtIndex:cursor++];
         NSString *relative = TPMusicTrashRelativePath(track.path);
-        NSString *failure = relative ? TPMusicTrashMove(relative, track.fileSize, track.mtime) :
-            @"Only files in the Cadenza Music folder can be moved.";
+        NSString *failure = @"Only files in the Cadenza Music folder can be moved.";
+        if (relative) {
+            if (albumScope && [work count] == 1 &&
+                [relative isEqualToString:TPMusicTrashRelativePath([[[TPPlayer shared] currentTrack] path])])
+                failure = TPMusicTrashMoveCurrent(relative, track.fileSize, track.mtime);
+            else
+                failure = TPMusicTrashMove(relative, track.fileSize, track.mtime);
+        }
         if (failure) {
             if (!firstError) firstError = [[NSString alloc] initWithFormat:@"%@: %@", track.title ?: @"Song", failure];
         } else {
@@ -2284,9 +2322,24 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [v addSubview:bar];
     topBar = bar;
 #if TP_IS_TEST_BUILD
-    UIButton *trash = TPFavoritesButton(CGRectMake(w - 72, 0, 64, 44), @"Trash", self, @selector(openAlbumTrash));
-    trash.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [bar addSubview:trash];
+    if ([album.tracks count] == 1) {
+        bar.backButton.frame = CGRectMake(0, 0, MAX(0, w - 157), 44);
+        TPTrack *track = [album.tracks objectAtIndex:0];
+        UIButton *favorite = TPFavoritesButton(CGRectMake(w - 152, 0, 86, 44),
+            TPFavoriteContainsPath(track.path) ? @"Favorited" : @"Favorite", self, @selector(toggleAlbumSongFavorite:));
+        favorite.titleLabel.font = [TPTheme boldFont:14];
+        favorite.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        favorite.accessibilityLabel = @"Toggle song favorite";
+        [bar addSubview:favorite];
+        UIButton *trash = TPFavoritesButton(CGRectMake(w - 66, 0, 64, 44), @"Trash", self, @selector(openAlbumTrash));
+        trash.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        [bar addSubview:trash];
+    } else {
+        UIButton *select = TPFavoritesButton(CGRectMake(w - 76, 0, 72, 44), @"Select", self, @selector(openAlbumTrash));
+        select.enabled = [album.tracks count] > 0;
+        select.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        [bar addSubview:select];
+    }
 #endif
     [bar release];
 
@@ -2401,8 +2454,16 @@ static TPSearchController *sActiveSearch = nil;        // the page on screen (ma
     [tv deselectRowAtIndexPath:ip animated:YES];
 }
 #if TP_IS_TEST_BUILD
+- (void)toggleAlbumSongFavorite:(UIButton *)sender {
+    if ([album.tracks count] != 1) return;
+    NSString *path = [[album.tracks objectAtIndex:0] path];
+    if (![path length]) return;
+    TPFavoriteTogglePath(path);
+    [sender setTitle:(TPFavoriteContainsPath(path) ? @"Favorited" : @"Favorite") forState:UIControlStateNormal];
+}
 - (void)openAlbumTrash {
     TPTrashSelectionController *vc = [[TPTrashSelectionController alloc] initWithTracks:album.tracks forAlbum:YES];
+    if ([album.tracks count] == 1) [vc prepareSingleAlbumTrash];
     [self.navigationController pushViewController:vc animated:YES];
     [vc release];
 }
