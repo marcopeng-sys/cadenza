@@ -13,6 +13,20 @@ An **unofficial standalone preview** based on [Cadenza 1.7.2 by georgewoodall82]
 
 Lock-screen next-track and Bluetooth headset buttons are **not supported in this preview**.
 
+### Preview on a real iPod
+
+<p align="center">
+  <a href="docs/screenshots/marco/preview-on-device.webp"><img src="docs/screenshots/marco/preview-on-device.webp" width="780" alt="Now Playing with audio details, Selected Songs with batch actions, and the Trash restore screen on an iPod touch"></a>
+</p>
+
+*Left to right: Now Playing with audio details, batch actions for selected songs, and the recoverable Trash.*
+
+<p align="center">
+  <a href="docs/screenshots/marco/preview-album-actions.webp"><img src="docs/screenshots/marco/preview-album-actions.webp" width="280" alt="Single-song album screen with heart and Trash buttons at the top right"></a>
+</p>
+
+*On a single-song album page, the heart and bin act on that one song. Photos are lightly retouched for clarity.*
+
 ---
 
 ## About the original Cadenza
