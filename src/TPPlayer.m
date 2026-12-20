@@ -11,7 +11,11 @@ NSString *const TPPlayerTrackChangedNotification = @"TPPlayerTrackChanged";
 NSString *const TPPlayerStateChangedNotification = @"TPPlayerStateChanged";
 NSString *const TPPlayerQueueChangedNotification = @"TPPlayerQueueChanged";
 
+#if TP_MARCO_STANDALONE
+static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.marcopeng.cadenza-preview.player.plist";
+#else
 static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tempod.plist";
+#endif
 
 @interface TPPlayer ()
 - (NSDictionary *)run:(NSDictionary *)cmd;
@@ -38,6 +42,9 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
 }
 
 + (BOOL)backgroundPlaybackEnabled {
+#if TP_MARCO_STANDALONE
+    return YES;   // the bundled service always owns playback on iPod touch 2G
+#endif
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     return [ud objectForKey:@"TPBackground"] ? [ud boolForKey:@"TPBackground"] : YES;
 }
@@ -86,7 +93,7 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryUpdated)
                                                      name:TPLibraryDidUpdateNotification object:nil];
 #if !TP_IS_TEST_BUILD
-        [self applyEqualizer];   // test build must not push EQ to the shared daemon
+        [self applyEqualizer];
 #endif
     }
     return self;
@@ -101,8 +108,8 @@ static NSString *const kDaemonPlist = @"/Library/LaunchDaemons/com.ios4music.tem
 }
 
 - (void)applyEqualizerOn:(BOOL)on bands:(int)bands gains:(NSArray *)g {
-#if TP_IS_TEST_BUILD
-    return;   // never push EQ to the shared daemon
+#if TP_IS_TEST_BUILD && !TP_MARCO_STANDALONE
+    return;   // the internal test app must not change the original daemon EQ
 #endif
     bands = (bands == 10) ? 10 : 5;
     NSMutableArray *gains = [NSMutableArray arrayWithCapacity:(NSUInteger)bands];
@@ -272,11 +279,17 @@ static BOOL TPTestStateShape(NSDictionary *s) {
         [queue removeAllObjects];
         for (NSString *path in paths) [queue addObject:TPTrackForPath(path)];
     }
+    #if TP_MARCO_STANDALONE
+    BOOL serviceReconnected = !remote || serviceUnavailable;
+    #endif
     BOOL notifyQueue = refresh && [[s objectForKey:@"queueRev"] intValue] == lastQueueRev;
     remote = YES;
     serviceUnavailable = NO;
     [self applyState:s];
     if (notifyQueue) [[NSNotificationCenter defaultCenter] postNotificationName:TPPlayerQueueChangedNotification object:self];
+#if TP_MARCO_STANDALONE
+    if (serviceReconnected) [self applyEqualizer];
+#endif
     return YES;
 }
 #endif

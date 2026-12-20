@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+media=/var/mobile/Media
+root="$media/CadenzaMarco"
+music="$root/Music"
+for d in "$root" "$music"; do
+    if [ -L "$d" ]; then echo "Unexpected symlink: $d" >&2; exit 1; fi
+    if [ ! -d "$d" ]; then
+        mkdir "$d"
+        chown mobile:mobile "$d"
+    fi
+done
+
+plist=/Library/LaunchDaemons/com.marcopeng.cadenza-preview.player.plist
+launchctl unload "$plist" >/dev/null 2>&1 || :
+launchctl load -w "$plist"
+if [ -x /usr/bin/uicache ]; then
+    su mobile -c /usr/bin/uicache >/dev/null 2>&1 || /usr/bin/uicache >/dev/null 2>&1 || :
+fi
+exit 0

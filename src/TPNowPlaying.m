@@ -432,11 +432,15 @@ static UIImage *TPFavoriteHeart(UIColor *color, BOOL filled) {
 #endif
     TPPlayer *p = [TPPlayer shared];
 #if TP_IS_TEST_BUILD
-    // Remote-only: make a missing shared daemon obvious instead of showing a
-    // silent dead player. Restore the album line once the service is back.
+    // Make a missing service obvious; restore the album label when it returns.
+#if TP_MARCO_STANDALONE
+    NSString *unavailable = @"Playback service unavailable";
+#else
+    NSString *unavailable = @"服务不可用 · tempod 未连接";
+#endif
     if ([p serviceUnavailable]) {
-        albumLabel.text = @"服务不可用 · tempod 未连接";
-    } else if ([albumLabel.text isEqualToString:@"服务不可用 · tempod 未连接"]) {
+        albumLabel.text = unavailable;
+    } else if ([albumLabel.text isEqualToString:unavailable]) {
         NSString *a = [[p currentTrack] album];
         albumLabel.text = a ? a : @"";
     }

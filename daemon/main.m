@@ -4,10 +4,14 @@
 #import "TPPlayerCore.h"
 #import "TPIPC.h"
 #include <signal.h>
+#include <sys/stat.h>
 
 int main(int argc, char *argv[]) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     signal(SIGPIPE, SIG_IGN);
+#if TP_MARCO_STANDALONE
+    umask(0077);
+#endif
     TPPlayerCore *core = [[TPPlayerCore alloc] init];
     TPIPCServer *server = [[TPIPCServer alloc] initWithHandler:core];
     if (![server start]) {

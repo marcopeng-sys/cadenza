@@ -11,6 +11,7 @@
 #   armv7                iPod touch 3G / 4G / 5G (iOS 5 - 9): armv7 only, no tempod service (not needed there).
 #   arm64                64-bit devices only (iPod touch 6G / 7G, iPhone 5s ... SE, iOS 7 - 15): no tempod service.
 #   ipa                  the same arm64 build as an .ipa for TrollStore (packages/Cadenza_<version>_arm64.ipa).
+#   armv6-marco          standalone unofficial iPod touch 2G preview with its own playback service.
 #   armv6-test           standalone remote-only TEST app (iPod touch 2G): TempoTest.app, its own bundle id /
 #                        data dir, no tempod, no launchd plist. Co-exists with the original Cadenza 1.7.1.
 #   rootless             the same arm64 build for rootless jailbreaks (Dopamine, palera1n rootless): files under
@@ -25,18 +26,21 @@ VARIANT="${1:-universal}"
 ROOTLESS=0
 IPA=0
 TESTMODE=0
+PREVIEW=0
 case "$VARIANT" in
     universal|all)              ARCHS_="armv6 armv7 arm64"; SUFFIX=""; WANT="armv6,armv7,arm64"; SERVICE=1 ;;
     armv6|ipod2g|ipod2)         ARCHS_="armv6";       SUFFIX="_armv6";  WANT="armv6";       SERVICE=1 ;;
     armv7|ipod3|ipod4|ipod5)    ARCHS_="armv7";       SUFFIX="_armv7";  WANT="armv7";       SERVICE=0 ;;
     arm64|ipod6|ipod7|iphone)   ARCHS_="arm64";       SUFFIX="_arm64";  WANT="arm64";       SERVICE=0 ;;
+    armv6-marco)             ARCHS_="armv6";       SUFFIX="_armv6";  WANT="armv6";        SERVICE=1; PREVIEW=1 ;;
     armv6-test|test|ipod2g-test)ARCHS_="armv6";       SUFFIX="";        WANT="armv6";       SERVICE=0; TESTMODE=1 ;;
     rootless|dopamine)          ARCHS_="arm64";       SUFFIX="";        WANT="arm64";       SERVICE=0; ROOTLESS=1 ;;
     ipa|trollstore)             ARCHS_="arm64";       SUFFIX="";        WANT="arm64";       SERVICE=0; IPA=1 ;;
-    *) echo "usage: $0 [universal|armv6|armv7|arm64|armv6-test|rootless|ipa]" >&2; exit 2 ;;
+    *) echo "usage: $0 [universal|armv6|armv7|arm64|armv6-test|armv6-marco|rootless|ipa]" >&2; exit 2 ;;
 esac
 TEST_MAKE=""
 if [ "$TESTMODE" = 1 ]; then TEST_MAKE="TEST_BUILD=1"; fi
+if [ "$PREVIEW" = 1 ]; then TEST_MAKE="STANDALONE_PREVIEW=1"; fi
 
 rm -rf .theos                                  # never reuse binaries built for another variant
 # Stages .theos/_ (the final fakeroot step may fail; that's fine). Theos' own .deb goes to a scratch dir
@@ -91,13 +95,42 @@ if [ "$TESTMODE" = 1 ]; then
     chmod 755 .theos/_/DEBIAN/postinst .theos/_/DEBIAN/prerm
 fi
 
+if [ "$PREVIEW" = 1 ]; then
+    APPDIR=.theos/_/Applications/TempoMarco.app
+    test -x "$APPDIR/TempoMarco"
+    sed -i -e 's#<string>com.ios4music.tempo</string>#<string>com.marcopeng.cadenza-preview</string>#' \
+           -e 's#<string>Cadenza</string>#<string>Cadenza Preview</string>#' \
+           -e 's#<string>Tempo</string>#<string>TempoMarco</string>#' "$APPDIR/Info.plist"
+    sed -i -e 's/^Package: .*/Package: com.marcopeng.cadenza-preview/' \
+           -e 's/^Version: .*/Version: 1.7.2~marco.preview.1/' \
+           -e 's/^Name: .*/Name: Cadenza Preview/' \
+           -e 's#^Maintainer: .*#Maintainer: marcopeng-sys#' \
+           -e 's#^Homepage: .*#Homepage: https://github.com/marcopeng-sys/cadenza#' \
+           -e 's#^Depends: .*#Depends: firmware (>= 4.2.1)#' \
+           -e 's#^Icon: .*#Icon: file:///Applications/TempoMarco.app/Icon@2x.png#' \
+           -e 's/^Description: .*/Description: Unofficial standalone Cadenza preview for iPod touch 2G./' \
+           .theos/_/DEBIAN/control
+    mv .theos/_/usr/libexec/tempod .theos/_/usr/libexec/cadenza-marcod
+    rm -f .theos/_/Library/LaunchDaemons/com.ios4music.tempod.plist
+    install -m 644 tools/marco-preview/player.plist .theos/_/Library/LaunchDaemons/com.marcopeng.cadenza-preview.player.plist
+    install -m 755 tools/marco-preview/postinst .theos/_/DEBIAN/postinst
+    install -m 755 tools/marco-preview/prerm .theos/_/DEBIAN/prerm
+    cp LICENSE "$APPDIR/LICENSE-Cadenza.txt"
+    cp third_party/opus/COPYING "$APPDIR/LICENSE-Opus.txt"
+    awk '/This software is available as a choice of the following licenses/ { notice=1 } notice { print }' third_party/dr_flac/dr_flac.h > "$APPDIR/LICENSE-dr_flac.txt"
+    test -s "$APPDIR/LICENSE-dr_flac.txt"
+fi
+
 VERIFY_BIN="$APPDIR/Tempo"
 if [ "$TESTMODE" = 1 ]; then VERIFY_BIN="$APPDIR/TempoTest"; fi
+if [ "$PREVIEW" = 1 ]; then VERIFY_BIN="$APPDIR/TempoMarco"; fi
 python3 tools/verify_binary.py "$VERIFY_BIN" "$WANT" >/dev/null \
     || { python3 tools/verify_binary.py "$VERIFY_BIN" "$WANT"; exit 1; }
 if [ "$SERVICE" = 1 ]; then
-    python3 tools/verify_binary.py .theos/_/usr/libexec/tempod "$WANT" >/dev/null \
-        || { python3 tools/verify_binary.py .theos/_/usr/libexec/tempod "$WANT"; exit 1; }
+    DAEMON=.theos/_/usr/libexec/tempod
+    if [ "$PREVIEW" = 1 ]; then DAEMON=.theos/_/usr/libexec/cadenza-marcod; fi
+    python3 tools/verify_binary.py "$DAEMON" "$WANT" >/dev/null \
+        || { python3 tools/verify_binary.py "$DAEMON" "$WANT"; exit 1; }
 fi
 
 if [ "$IPA" = 1 ]; then

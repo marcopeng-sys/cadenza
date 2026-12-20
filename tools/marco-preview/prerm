@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stop only the daemon belonging to this package. Preserve all imported music.
+launchctl unload /Library/LaunchDaemons/com.marcopeng.cadenza-preview.player.plist >/dev/null 2>&1 || :
+exit 0

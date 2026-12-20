@@ -221,7 +221,7 @@ static void TPPushAlbum(UIViewController *from, TPAlbum *a, NSString *backTitle)
         }
     } else {
         [emptyView setHeadline:@"No Music"
-                          body:@"Copy music files to\n/var/mobile/Media/Music\nwith SSH or SFTP, then open Settings and tap Rescan Library."];
+                          body:[NSString stringWithFormat:@"Copy music files to\n%@\nwith SSH or SFTP, then open Settings and tap Rescan Library.", TP_MUSIC_ROOT]];
     }
 }
 
@@ -3202,6 +3202,10 @@ static NSString *TPSizeString(unsigned long long b) {
         [rows addObject:[self row:@"action" title:@"Artist Shuffle" sub:@"toggleshuffle"
                             right:TPBoolSetting(kArtistShuffleTopKey, YES) ? @"Top Songs" : @"All Songs"]];
         [rows addObject:[self row:@"section" title:@"Background" sub:nil right:nil]];
+#if TP_MARCO_STANDALONE
+        [rows addObject:[self row:@"info" title:@"Playback service" sub:nil
+                            right:[TPPlayer shared].usingBackgroundService ? @"Connected" : @"Unavailable"]];
+#else
         if ([TPPlayer serviceInstalled]) {
             // iPod touch 2G: no multitasking, so a launchd service keeps the music going after Home
             [rows addObject:[self row:@"action" title:@"Play in Background" sub:@"togglebg"
@@ -3214,6 +3218,7 @@ static NSString *TPSizeString(unsigned long long b) {
             [rows addObject:[self row:@"info" title:@"Background playback" sub:nil
                                 right:multitasking ? @"Built in" : @"Not installed"]];
         }
+#endif
     } else if (tab == 2) {                             // Interface
         [rows addObject:[self row:@"section" title:@"Appearance" sub:nil right:nil]];
         [rows addObject:[self row:@"push" title:@"Theme" sub:@"theme" right:[TPTheme themeNameAtIndex:[TPTheme currentThemeIndex]]]];

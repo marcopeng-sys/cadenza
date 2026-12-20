@@ -116,7 +116,7 @@ NSDictionary *TPIPCRequest(NSDictionary *request, NSTimeInterval timeout) {
     strncpy(addr.sun_path, TP_IPC_SOCKET_PATH, sizeof(addr.sun_path) - 1);
     addr.sun_len = (uint8_t)sizeof(addr);
     if (bind(listenFD, (struct sockaddr *)&addr, sizeof(addr)) != 0) { close(listenFD); return NO; }
-    chmod(TP_IPC_SOCKET_PATH, 0666);
+    chmod(TP_IPC_SOCKET_PATH, TP_IPC_SOCKET_PERMISSIONS);
     if (listen(listenFD, 8) != 0) { close(listenFD); return NO; }
     [NSThread detachNewThreadSelector:@selector(serve) toTarget:self withObject:nil];
     return YES;

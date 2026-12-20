@@ -18,8 +18,12 @@ include $(THEOS)/makefiles/common.mk
 
 # TEST_BUILD=1 builds the standalone remote-only test app. It installs as
 # TempoTest.app with its own bundle id / data dir, and NEVER ships tempod.
+STANDALONE_PREVIEW ?= 0
 TEST_BUILD ?= 0
-ifeq ($(TEST_BUILD),1)
+ifeq ($(STANDALONE_PREVIEW),1)
+APPLICATION_NAME = TempoMarco
+INSTALL_TARGET_PROCESSES = TempoMarco
+else ifeq ($(TEST_BUILD),1)
 APPLICATION_NAME = TempoTest
 INSTALL_TARGET_PROCESSES = TempoTest
 else
@@ -41,11 +45,19 @@ Tempo_CFLAGS = -fno-objc-arc -O2 -Wall -Wno-unused-variable \
 ifeq ($(TEST_BUILD),1)
 Tempo_CFLAGS += -DTP_TEST_BUILD=1
 endif
+ifeq ($(STANDALONE_PREVIEW),1)
+Tempo_CFLAGS += -DTP_MARCO_PREVIEW=1
+endif
 Tempo_CODESIGN_FLAGS = -Sentitlements.plist
 
 # Theos derives instance variables from APPLICATION_NAME. When TEST_BUILD=1
 # the instance is TempoTest, so mirror the Tempo_* settings to TempoTest_*.
-ifeq ($(TEST_BUILD),1)
+ifeq ($(STANDALONE_PREVIEW),1)
+TempoMarco_FILES = $(Tempo_FILES)
+TempoMarco_FRAMEWORKS = $(Tempo_FRAMEWORKS)
+TempoMarco_CFLAGS = $(Tempo_CFLAGS)
+TempoMarco_CODESIGN_FLAGS = $(Tempo_CODESIGN_FLAGS)
+else ifeq ($(TEST_BUILD),1)
 TempoTest_FILES = $(Tempo_FILES)
 TempoTest_FRAMEWORKS = $(Tempo_FRAMEWORKS)
 TempoTest_CFLAGS = $(Tempo_CFLAGS)
@@ -64,5 +76,7 @@ tempod_CODESIGN_FLAGS = -Sentitlements.plist
 
 include $(THEOS_MAKE_PATH)/tool.mk
 
+ifneq ($(STANDALONE_PREVIEW),1)
 after-install::
 	install.exec "uicache >/dev/null 2>&1; killall -9 SpringBoard >/dev/null 2>&1 || true"
+endif

@@ -149,7 +149,7 @@ static NSString *const kTPITunesMusicDir = @"/var/mobile/Media/iTunes_Control/Mu
     if ([custom count]) {
         [roots addObjectsFromArray:custom];
     } else {
-        [roots addObject:@"/var/mobile/Media/Music"];
+        [roots addObject:TP_MUSIC_ROOT];
     }
     if ([TPLibrary iTunesMusicEnabled]) [roots addObject:kTPITunesMusicDir];
     NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
@@ -279,7 +279,7 @@ static NSString *const kTPITunesMusicDir = @"/var/mobile/Media/iTunes_Control/Mu
     for (NSString *root in [TPLibrary scanRoots]) {
         BOOL isDir = NO;
         if (![fm fileExistsAtPath:root isDirectory:&isDir]) {
-            if ([root isEqualToString:@"/var/mobile/Media/Music"])
+            if ([root isEqualToString:TP_MUSIC_ROOT])
                 [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
             continue;
         }

@@ -13,7 +13,7 @@
 #include <sys/sysctl.h>
 #import <QuartzCore/QuartzCore.h>
 
-static NSString *const TPMusicRoot = @"/var/mobile/Media/Music";
+static NSString *const TPMusicRoot = TP_MUSIC_ROOT;
 static NSString *const TPTrashName = @".cadenza-trash";
 
 static BOOL TPValidTrashRelative(NSString *relative) {
