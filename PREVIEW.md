@@ -7,7 +7,7 @@ An unofficial standalone ARMv6 player based on [Cadenza 1.7.2](https://github.co
 - Target: jailbroken iPod touch (2nd generation), ARMv6, iOS 4.2.1. No other device or OS combination is claimed.
 - Back up music first. Verify the DEB against the SHA-256 published alongside it, then install with an existing local DEB installer or `dpkg -i`. Open **Cadenza Preview**.
 - The DEB installs its own playback service so playback can continue when the app closes. The package ID is `com.marcopeng.cadenza-preview`. It does not replace the original app, import its settings, or require the old TempoTest companion.
-- Copy music to `/var/mobile/Media/CadenzaMarco/Music` using your existing file-transfer setup, then open **Settings → Rescan Library**. iTunes-synced items can be included for playback but are not eligible for Trash. Trash only operates in the preview's own music folder. Restore any wanted Trash items before uninstalling; uninstall leaves imported music on disk.
+- Copy music to `/var/mobile/Media/Music` using your existing file-transfer setup, then open **Settings → Rescan Library**. iTunes-synced items can be included for playback but are not eligible for Trash. The preview reuses the existing Cadenza music folder and its Trash; it does not move files on installation. Trash affects real files in the shared folder. Files uploaded to the earlier preview-only folder are left in place, not copied automatically. Restore any wanted Trash items before uninstalling; uninstall leaves imported music on disk.
 
 ## Highlights
 
