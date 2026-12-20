@@ -16,10 +16,12 @@ Lock-screen next-track and Bluetooth headset buttons are **not supported in this
 ### Preview on a real iPod
 
 <p align="center">
-  <a href="docs/screenshots/marco/preview-on-device.webp"><img src="docs/screenshots/marco/preview-on-device.webp" width="780" alt="Now Playing with audio details, Selected Songs with batch actions, and the Trash restore screen on an iPod touch"></a>
+  <a href="docs/screenshots/marco/preview-on-device.webp"><img src="docs/screenshots/marco/preview-on-device.webp" width="780" alt="Now Playing with the optional volume slider below the playback buttons, Selected Songs with batch actions, and the Trash restore screen on an iPod touch"></a>
 </p>
 
-*Left to right: Now Playing with audio details, batch actions for selected songs, and the recoverable Trash.*
+*Left to right: Now Playing with the optional volume slider below the playback buttons, batch actions for selected songs, and the recoverable Trash.*
+
+Turn the slider on under **Settings → Interface → Show Volume Slider**.
 
 <p align="center">
   <a href="docs/screenshots/marco/preview-album-actions.webp"><img src="docs/screenshots/marco/preview-album-actions.webp" width="280" alt="Single-song album screen with heart and Trash buttons at the top right"></a>
