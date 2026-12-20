@@ -1,4 +1,22 @@
 <h1 align="center">Cadenza</h1>
+
+## Marco Preview 1 · iPod touch 2G
+
+**[Download the ARMv6 DEB](https://github.com/marcopeng-sys/cadenza/releases/download/v1.7.2-marco-preview.1/Cadenza-Marco-Preview-1-armv6.deb)** · [Release & SHA-256](https://github.com/marcopeng-sys/cadenza/releases/tag/v1.7.2-marco-preview.1) · [Installation guide](https://github.com/marcopeng-sys/cadenza/blob/v1.7.2-marco-preview.1/PREVIEW.md)
+
+An **unofficial standalone preview** based on [Cadenza 1.7.2 by georgewoodall82](https://github.com/georgewoodall82/cadenza/tree/v1.7.2). This build targets **jailbroken iPod touch (2nd generation), ARMv6, iOS 4.2.1**. It includes its own background playback service and does not require the original Cadenza app.
+
+- **Better playback controls:** optional on-screen volume slider, audio format details, per-song resume, and repeated 15-second seeks by holding Previous or Next.
+- **Easier library browsing:** favorites, playlists, recent playback history, and shuffle that pushes some recently played tracks later in the queue.
+- **Safer song cleanup:** move songs to Trash and restore them later. Single-song albums have heart and bin buttons; multi-song albums let you select individual tracks.
+- **Same music folder:** keeps using `/var/mobile/Media/Music`, so you don’t have to re-upload your files.
+
+Lock-screen next-track and Bluetooth headset buttons are **not supported in this preview**.
+
+---
+
+## About the original Cadenza
+
 <p align="center"><b>A fast, beautiful, gapless music player for iPhone and iPod touch, on every iOS from 4.2.1 to 17.</b><br>
 Apple-Music-style UI &middot; MP3, AAC / ALAC (M4A), Opus and FLAC &middot; keeps playing in the background &middot; under 2 MB</p>
 
