@@ -11,6 +11,16 @@ An **unofficial standalone preview** based on [Cadenza 1.7.2 by georgewoodall82]
 - **Safer song cleanup:** move songs to Trash and restore them later. Single-song albums have heart and bin buttons; multi-song albums let you select individual tracks.
 - **Same music folder:** keeps using `/var/mobile/Media/Music`, so you don’t have to re-upload your files.
 
+### Development update · December 23, 2026
+
+**Human-in-the-loop AI music tagging** is now working on a real iPod touch 2G in Marco Preview 1.8. Tap `AI?` in Now Playing to flag a track you suspect is AI-generated, then review your selections under **Songs → AI Marked**. Tap again or choose Unmark to undo. Marking is local and reversible: no automatic detection, cloud analysis, or audio file deletion. This is a personal listening-library label, not a claim about a track's actual origin.
+
+**Availability:** Preview 1.8 has passed the author's initial real-device feature test; broader persistence and playback regression testing are pending. The public download above remains Preview 1. The new feature is not yet in that downloadable DEB.
+
+An old iPod with a very modern problem: curate the music you love, by ear, on the device you already own.
+
+[Follow development and report feedback](https://github.com/marcopeng-sys/cadenza/issues).
+
 Lock-screen next-track and Bluetooth headset buttons are **not supported in this preview**.
 
 ### Preview on a real iPod
